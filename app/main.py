@@ -13,6 +13,7 @@ TOKEN=os.getenv('TELEGRAM_BOT_TOKEN','')
 ADMIN_CHAT=os.getenv('ADMIN_CHAT_ID','')
 ADMIN_USER=os.getenv('ADMIN_USER','admin')
 ADMIN_PASSWORD=os.getenv('ADMIN_PASSWORD','')
+ADMIN_USERS=json.loads(os.getenv('ADMIN_USERS_JSON','{}'))
 DB=os.getenv('DB_PATH','/data/winterpass.db')
 Path(DB).parent.mkdir(parents=True,exist_ok=True)
 app=FastAPI(title='Zeus Winter Pass')
@@ -37,14 +38,21 @@ def setup():
           UNIQUE(person,level));
         CREATE TABLE IF NOT EXISTS used(person INTEGER NOT NULL REFERENCES people(id), match TEXT NOT NULL,
           submission INTEGER NOT NULL REFERENCES submissions(id), PRIMARY KEY(person,match));
+        CREATE TABLE IF NOT EXISTS bot_state(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS progress(person INTEGER NOT NULL REFERENCES people(id), level INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY(person,level));
         CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, admin TEXT, action TEXT, person INTEGER,
           submission INTEGER, reward INTEGER, details TEXT, at TEXT);
         CREATE INDEX IF NOT EXISTS submission_queue ON submissions(status,sent);
         """)
 def require_admin(u:HTTPBasicCredentials=Depends(basic)):
-    if not (ADMIN_PASSWORD and secrets.compare_digest(u.username,ADMIN_USER)
-            and secrets.compare_digest(u.password,ADMIN_PASSWORD)):
+    valid = False
+    if ADMIN_USERS:
+        saved=ADMIN_USERS.get(u.username,'')
+        valid=bool(saved) and secrets.compare_digest(u.password,str(saved))
+    else:
+        valid=bool(ADMIN_PASSWORD and secrets.compare_digest(u.username,ADMIN_USER)
+                  and secrets.compare_digest(u.password,ADMIN_PASSWORD))
+    if not valid:
         raise HTTPException(401,'Admin login required',headers={'WWW-Authenticate':'Basic'})
     return u.username
 def task(n): return TASKS[n-1] if 1<=n<=45 else None
@@ -144,7 +152,9 @@ async def update(u):
         await message(ADMIN_CHAT,'Yangi dalil #'+str(cur.lastrowid)+' · '+p['name']+' · '+str(p['level'])+'-daraja. Paneldan tekshiring.')
 
 async def poll():
-    offset=0
+    with connect() as c:
+        row=c.execute("SELECT value FROM bot_state WHERE key='update_offset'").fetchone()
+    offset=int(row['value']) if row else 0
     async with httpx.AsyncClient(timeout=40) as x:
         while True:
             try:
@@ -152,6 +162,8 @@ async def poll():
                 r.raise_for_status()
                 for u in r.json().get('result',[]):
                     offset=max(offset,u['update_id']+1)
+                    with connect() as c:
+                        c.execute("INSERT OR REPLACE INTO bot_state(key,value) VALUES('update_offset',?)",(str(offset),))
                     try: await update(u)
                     except Exception as e: print('Update processing error',type(e).__name__,str(e)[:180])
             except asyncio.CancelledError: raise
@@ -193,7 +205,14 @@ if(d.review||d.reg||d.paid)load(document.getElementById('out').dataset.tab)
 @app.on_event('startup')
 async def initialize():
     global poller
-    setup(); asyncio.create_task(reminders()); poller=asyncio.create_task(poll()) if TOKEN else None
+    setup()
+    asyncio.create_task(reminders())
+    if TOKEN:
+        try:
+            await telegram('deleteWebhook',{'drop_pending_updates':False})
+            await telegram('setMyCommands',{'commands':[{'command':'task','description':'Joriy daraja vazifasi'},{'command':'submit','description':'Vazifa dalilini yuborish'},{'command':'status','description':'Pass holatim'},{'command':'leaderboard','description':'Ishtirokchilar reytingi'}]})
+        except Exception as e: print('Telegram initialization error',type(e).__name__)
+    poller=asyncio.create_task(poll()) if TOKEN else None
 @app.on_event('shutdown')
 async def close():
     if poller: poller.cancel()
