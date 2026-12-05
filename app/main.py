@@ -37,6 +37,7 @@ def setup():
           UNIQUE(person,level));
         CREATE TABLE IF NOT EXISTS used(person INTEGER NOT NULL REFERENCES people(id), match TEXT NOT NULL,
           submission INTEGER NOT NULL REFERENCES submissions(id), PRIMARY KEY(person,match));
+        CREATE TABLE IF NOT EXISTS progress(person INTEGER NOT NULL REFERENCES people(id), level INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY(person,level));
         CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, admin TEXT, action TEXT, person INTEGER,
           submission INTEGER, reward INTEGER, details TEXT, at TEXT);
         CREATE INDEX IF NOT EXISTS submission_queue ON submissions(status,sent);
@@ -71,6 +72,9 @@ async def update(u):
     with connect() as c:
         p=c.execute('SELECT * FROM people WHERE tg=?',(tg,)).fetchone()
         if cmd in ('/start','/register') or not p:
+            if p and p['status']!='draft':
+                await message(chat,'Siz ro‘yxatdan o‘tgansiz. Buyruqlar: /task, /submit, /status, /leaderboard.')
+                return
             c.execute("""INSERT INTO people(tg,name,status,step,joined) VALUES(?,?,'draft','phone',?)
                       ON CONFLICT(tg) DO UPDATE SET name=excluded.name,step=CASE WHEN people.status='draft' THEN 'phone' ELSE people.step END""",
                       (tg,user.get('first_name','Gamer'),stamp()))
@@ -120,7 +124,7 @@ async def update(u):
             await message(chat,'Holat: '+p['status']+' · Daraja: '+str(done)+'/45'+(' · Joriy: '+str(p['level']) if p['level']<=45 else ' · Pass yakunlandi'))
             return
         if cmd=='/leaderboard':
-            rows=c.execute("SELECT name,MIN(45,level-1) done FROM people WHERE status IN ('active','completed') ORDER BY done DESC,COALESCE(finished,approved),id LIMIT 20").fetchall()
+            rows=c.execute("SELECT name,MIN(45,level-1) done FROM people WHERE status IN ('active','completed') ORDER BY done DESC,COALESCE((SELECT at FROM progress WHERE person=people.id AND level=MIN(45,people.level-1)),approved),id LIMIT 20").fetchall()
             await message(chat,'🏆 Leaderboard\n'+('\n'.join(str(i)+'. '+r['name']+' — '+str(r['done'])+'/45' for i,r in enumerate(rows,1)) if rows else 'Hali ishtirokchi yo‘q.')); return
         if p['status']!='active' or not p['waiting']:
             await message(chat,'Buyruqlar: /task, /submit, /status, /leaderboard'); return
@@ -221,7 +225,7 @@ def reward_list(user=Depends(require_admin)):
     with connect() as c:return [dict(x) for x in c.execute("SELECT r.*,p.name,p.phone FROM rewards r JOIN people p ON p.id=r.person ORDER BY r.due DESC")]
 @app.get('/api/admin/leaderboard')
 def leaderboard(user=Depends(require_admin)):
-    with connect() as c:return [dict(x) for x in c.execute("SELECT name,MIN(45,level-1) level,status,finished,approved FROM people WHERE status IN ('active','completed') ORDER BY level DESC,COALESCE(finished,approved),id")]
+    with connect() as c:return [dict(x) for x in c.execute("SELECT name,MIN(45,level-1) level,status,finished,approved FROM people WHERE status IN ('active','completed') ORDER BY level DESC,COALESCE((SELECT at FROM progress WHERE person=people.id AND level=MIN(45,people.level-1)),approved),id")]
 @app.get('/api/admin/audit')
 def audit(user=Depends(require_admin)):
     with connect() as c:return [dict(x) for x in c.execute("SELECT * FROM audit ORDER BY id DESC LIMIT 200")]
@@ -260,6 +264,7 @@ async def review(sid:int,req:Request,user=Depends(require_admin)):
         if status=='approved':
             lv=s['level']; nxt=lv+1; amount=task(lv)['reward_uzs']
             if amount:c.execute("INSERT OR IGNORE INTO rewards(person,level,amount,status,due) VALUES(?,?,?,'pending',?)",(s['person'],lv,amount,(datetime.now(timezone.utc)+timedelta(hours=24)).isoformat()))
+            c.execute('INSERT OR REPLACE INTO progress(person,level,at) VALUES(?,?,?)',(s['person'],lv,stamp()))
             c.execute("UPDATE people SET level=?,status=?,finished=CASE WHEN ?=45 THEN ? ELSE finished END WHERE id=?",(nxt,'completed' if lv==45 else 'active',lv,stamp(),s['person']))
             log(c,user,'level_approved',s['person'],sid,details={'level':lv,'reward_uzs':amount})
             note='Daraja '+str(lv)+' tasdiqlandi. '
@@ -291,5 +296,5 @@ async def file(sid:int,user=Depends(require_admin)):
         return Response(f.content,media_type=f.headers.get('content-type','application/octet-stream'),headers={'Content-Disposition':'inline'})
 @app.get('/leaderboard')
 def public_board():
-    with connect() as c:rows=c.execute("SELECT name,MIN(45,level-1) level,status FROM people WHERE status IN ('active','completed') ORDER BY level DESC,COALESCE(finished,approved),id LIMIT 100").fetchall()
+    with connect() as c:rows=c.execute("SELECT name,MIN(45,level-1) level,status FROM people WHERE status IN ('active','completed') ORDER BY level DESC,COALESCE((SELECT at FROM progress WHERE person=people.id AND level=MIN(45,people.level-1)),approved),id LIMIT 100").fetchall()
     return [{'nickname':r['name'],'level':r['level'],'status':r['status']} for r in rows]
