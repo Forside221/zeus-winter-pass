@@ -1,0 +1,303 @@
+import asyncio, json, os, re, secrets, sqlite3
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlparse
+import httpx
+from fastapi import FastAPI, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, Response, RedirectResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
+
+BASE=Path(__file__).parent
+TASKS=json.loads((BASE/'tasks.json').read_text(encoding='utf-8'))
+TOKEN=os.getenv('TELEGRAM_BOT_TOKEN','')
+ADMIN_CHAT=os.getenv('ADMIN_CHAT_ID','')
+ADMIN_USER=os.getenv('ADMIN_USER','admin')
+ADMIN_PASSWORD=os.getenv('ADMIN_PASSWORD','')
+DB=os.getenv('DB_PATH','/data/winterpass.db')
+Path(DB).parent.mkdir(parents=True,exist_ok=True)
+app=FastAPI(title='Zeus Winter Pass')
+basic=HTTPBasic()
+
+def stamp(): return datetime.now(timezone.utc).isoformat()
+def connect():
+    c=sqlite3.connect(DB,timeout=25); c.row_factory=sqlite3.Row
+    c.execute('PRAGMA foreign_keys=ON')
+    return c
+def setup():
+    with connect() as c:
+        c.executescript("""
+        CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY, tg INTEGER UNIQUE NOT NULL, name TEXT NOT NULL,
+          phone TEXT, steam TEXT, faceit TEXT, matches INTEGER DEFAULT 0, status TEXT DEFAULT 'draft',
+          step TEXT, waiting INTEGER DEFAULT 0, level INTEGER DEFAULT 1, joined TEXT, approved TEXT, finished TEXT);
+        CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES people(id),
+          level INTEGER NOT NULL, status TEXT DEFAULT 'pending', kind TEXT, file_id TEXT, filename TEXT,
+          evidence TEXT, match_ids TEXT DEFAULT '[]', sent TEXT, reviewed TEXT, reviewer TEXT, note TEXT);
+        CREATE TABLE IF NOT EXISTS rewards(id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES people(id),
+          level INTEGER NOT NULL, amount INTEGER NOT NULL, status TEXT DEFAULT 'pending', due TEXT, paid TEXT, paid_by TEXT,
+          UNIQUE(person,level));
+        CREATE TABLE IF NOT EXISTS used(person INTEGER NOT NULL REFERENCES people(id), match TEXT NOT NULL,
+          submission INTEGER NOT NULL REFERENCES submissions(id), PRIMARY KEY(person,match));
+        CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, admin TEXT, action TEXT, person INTEGER,
+          submission INTEGER, reward INTEGER, details TEXT, at TEXT);
+        CREATE INDEX IF NOT EXISTS submission_queue ON submissions(status,sent);
+        """)
+def require_admin(u:HTTPBasicCredentials=Depends(basic)):
+    if not (ADMIN_PASSWORD and secrets.compare_digest(u.username,ADMIN_USER)
+            and secrets.compare_digest(u.password,ADMIN_PASSWORD)):
+        raise HTTPException(401,'Admin login required',headers={'WWW-Authenticate':'Basic'})
+    return u.username
+def task(n): return TASKS[n-1] if 1<=n<=45 else None
+async def telegram(method,data):
+    if not TOKEN: return {}
+    async with httpx.AsyncClient(timeout=40) as x:
+        r=await x.post('https://api.telegram.org/bot'+TOKEN+'/'+method,json=data)
+        r.raise_for_status(); return r.json().get('result',{})
+async def message(chat,text,**kw):
+    if TOKEN and chat:
+        try: await telegram('sendMessage',{'chat_id':chat,'text':text,**kw})
+        except Exception as e: print('Telegram send error',type(e).__name__)
+def valid_url(s,host):
+    try:
+        p=urlparse(s.strip()); return p.scheme in ('http','https') and (p.hostname or '').lower().endswith(host)
+    except Exception: return False
+def matches_in(s):
+    return list(dict.fromkeys(re.findall(r'(?:www\.)?faceit\.com/[^\s]*/room/([a-zA-Z0-9-]+)',s or '',re.I)))
+
+async def update(u):
+    m=u.get('message')
+    if not m: return
+    chat=m['chat']['id']; user=m['from']; tg=user['id']; text=(m.get('text') or m.get('caption') or '').strip()
+    cmd=text.split()[0].lower().split('@')[0] if text.startswith('/') else ''
+    with connect() as c:
+        p=c.execute('SELECT * FROM people WHERE tg=?',(tg,)).fetchone()
+        if cmd in ('/start','/register') or not p:
+            c.execute("""INSERT INTO people(tg,name,status,step,joined) VALUES(?,?,'draft','phone',?)
+                      ON CONFLICT(tg) DO UPDATE SET name=excluded.name,step=CASE WHEN people.status='draft' THEN 'phone' ELSE people.step END""",
+                      (tg,user.get('first_name','Gamer'),stamp()))
+            await message(chat,'Winter Pass ro‘yxatdan o‘tish. Telefonni quyidagi tugma orqali yuboring.',
+                reply_markup={'keyboard':[[{'text':'📱 Telefon raqamimni yuborish','request_contact':True}]],'resize_keyboard':True,'one_time_keyboard':True})
+            return
+        p=c.execute('SELECT * FROM people WHERE tg=?',(tg,)).fetchone()
+        if p['status']=='draft':
+            step=p['step']
+            if step=='phone':
+                contact=m.get('contact',{})
+                if not contact.get('phone_number') or contact.get('user_id')!=tg:
+                    await message(chat,'O‘zingizning raqamingizni telefon tugmasi orqali yuboring.'); return
+                c.execute("UPDATE people SET phone=?,step='steam' WHERE id=?",(contact['phone_number'],p['id']))
+                await message(chat,'Steam profil havolasini yuboring.',reply_markup={'remove_keyboard':True})
+            elif step=='steam':
+                if not valid_url(text,'steamcommunity.com'):
+                    await message(chat,'Steam profil havolasi noto‘g‘ri.'); return
+                c.execute("UPDATE people SET steam=?,step='faceit' WHERE id=?",(text,p['id']))
+                await message(chat,'FACEIT profil havolasini yuboring.')
+            elif step=='faceit':
+                if not valid_url(text,'faceit.com'):
+                    await message(chat,'FACEIT profil havolasi noto‘g‘ri.'); return
+                c.execute("UPDATE people SET faceit=?,step='matches' WHERE id=?",(text,p['id']))
+                await message(chat,'FACEIT akkauntingizdagi o‘yinlar sonini kiriting (kamida 100).')
+            elif step=='matches':
+                try: n=int(text)
+                except ValueError: await message(chat,'O‘yinlar sonini raqam bilan yuboring.'); return
+                if n<100:
+                    await message(chat,'Nizom talabi: kamida 100 ta FACEIT o‘yini.'); return
+                c.execute("UPDATE people SET matches=?,status='pending',step=NULL WHERE id=?",(n,p['id']))
+                await message(chat,'Arizangiz adminga yuborildi. Tasdiq xabari shu botga keladi.')
+                await message(ADMIN_CHAT,'Yangi ro‘yxatdan o‘tish arizasi: '+p['name']+' · paneldan ko‘ring.')
+            return
+        if cmd in ('/task','/level'):
+            if p['status']!='active': await message(chat,'Arizangiz hali tasdiqlanmagan.'); return
+            t=task(p['level'])
+            await message(chat,('Pass yakunlandi. Tabriklaymiz!' if not t else str(t['level'])+'-daraja ('+t['stage']+')\n'+t['task']+'\nDalil yuborish: /submit'))
+            return
+        if cmd=='/submit':
+            if p['status']!='active' or not task(p['level']): await message(chat,'Hozir topshiriq yubora olmaysiz.'); return
+            c.execute('UPDATE people SET waiting=1 WHERE id=?',(p['id'],))
+            await message(chat,'Joriy daraja dalilini rasm, hujjat, video yoki havola ko‘rinishida yuboring. FACEIT match havolalarini matnda qo‘shing.')
+            return
+        if cmd=='/status':
+            done=max(0,min(45,p['level']-1))
+            await message(chat,'Holat: '+p['status']+' · Daraja: '+str(done)+'/45'+(' · Joriy: '+str(p['level']) if p['level']<=45 else ' · Pass yakunlandi'))
+            return
+        if cmd=='/leaderboard':
+            rows=c.execute("SELECT name,MIN(45,level-1) done FROM people WHERE status IN ('active','completed') ORDER BY done DESC,COALESCE(finished,approved),id LIMIT 20").fetchall()
+            await message(chat,'🏆 Leaderboard\n'+('\n'.join(str(i)+'. '+r['name']+' — '+str(r['done'])+'/45' for i,r in enumerate(rows,1)) if rows else 'Hali ishtirokchi yo‘q.')); return
+        if p['status']!='active' or not p['waiting']:
+            await message(chat,'Buyruqlar: /task, /submit, /status, /leaderboard'); return
+        fid=None; filename=None; kind='text'
+        if m.get('photo'): kind='photo'; fid=m['photo'][-1]['file_id']
+        elif m.get('document'): kind='document'; fid=m['document']['file_id']; filename=m['document'].get('file_name')
+        elif m.get('video'): kind='video'; fid=m['video']['file_id']
+        elif not text: await message(chat,'Rasm, hujjat, video yoki havola yuboring.'); return
+        mids=matches_in(text)
+        if any(c.execute('SELECT 1 FROM used WHERE person=? AND match=?',(p['id'],mid)).fetchone() for mid in mids):
+            await message(chat,'Bu match avval topshirilgan. Boshqa match yuboring.'); return
+        cur=c.execute('INSERT INTO submissions(person,level,kind,file_id,filename,evidence,match_ids,sent) VALUES(?,?,?,?,?,?,?,?)',
+            (p['id'],p['level'],kind,fid,filename,text,json.dumps(mids),stamp()))
+        for mid in mids: c.execute('INSERT INTO used VALUES(?,?,?)',(p['id'],mid,cur.lastrowid))
+        c.execute('UPDATE people SET waiting=0 WHERE id=?',(p['id'],))
+        await message(chat,'Dalilingiz adminga yuborildi. Tekshiruv natijasini kuting.')
+        await message(ADMIN_CHAT,'Yangi dalil #'+str(cur.lastrowid)+' · '+p['name']+' · '+str(p['level'])+'-daraja. Paneldan tekshiring.')
+
+async def poll():
+    offset=0
+    async with httpx.AsyncClient(timeout=40) as x:
+        while True:
+            try:
+                r=await x.get('https://api.telegram.org/bot'+TOKEN+'/getUpdates',params={'offset':offset,'timeout':25,'allowed_updates':'["message"]'})
+                r.raise_for_status()
+                for u in r.json().get('result',[]):
+                    offset=max(offset,u['update_id']+1)
+                    try: await update(u)
+                    except Exception as e: print('Update processing error',type(e).__name__,str(e)[:180])
+            except asyncio.CancelledError: raise
+            except Exception as e: print('Telegram polling error',type(e).__name__); await asyncio.sleep(5)
+async def reminders():
+    while True:
+        await asyncio.sleep(1800)
+        with connect() as c:
+            rows=c.execute("SELECT r.id,r.level,r.amount,p.name FROM rewards r JOIN people p ON p.id=r.person WHERE r.status='pending' AND r.due<=?",(stamp(),)).fetchall()
+            for r in rows:
+                c.execute("UPDATE rewards SET status='overdue' WHERE id=?",(r['id'],))
+                await message(ADMIN_CHAT,'Bonus muddati o‘tdi: '+r['name']+' · '+str(r['level'])+'-daraja · '+str(r['amount'])+' so‘m.')
+@app.on_event('startup')
+async def on_start():
+    global poller
+    setup(); asyncio.create_task(reminders())
+    poller=asyncio.create_task(poll()) if TOKEN else None
+@app.on_event('shutdown')
+async def on_stop():
+    if poller: poller.cancel()
+@app.get('/health')
+def health(): return {'ok':True,'telegram_configured':bool(TOKEN),'admin_configured':bool(ADMIN_PASSWORD)}
+@app.get('/')
+def root(): return RedirectResponse('/admin')
+
+PAGE="""<!doctype html><html lang='uz'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Zeus Winter Pass</title><style>
+body{margin:0;background:#10141c;color:#edf1f7;font:15px system-ui}header,main{max-width:1200px;margin:auto;padding:20px}header{border-bottom:1px solid #30394a}h1{color:#e8b64c}nav{display:flex;gap:8px;flex-wrap:wrap}button{background:#263142;border:1px solid #40506a;color:white;padding:10px;border-radius:8px;cursor:pointer;margin:3px}.ok{background:#176047}.bad{background:#71323a}article,.metric{background:#1a2230;border:1px solid #30394a;border-radius:12px;padding:16px;margin:12px 0}.cards{display:flex;gap:12px;flex-wrap:wrap}.metric{min-width:130px}small{color:#a7b2c2}a{color:#82c8ff}table{width:100%;background:#1a2230}td,th{padding:9px;text-align:left;border-bottom:1px solid #30394a}#out{margin-top:20px}
+</style><header><h1>⚡ Zeus Winter Pass</h1><small>Admin panel · 2026/27</small></header><main><div id='metrics' class='cards'></div><nav><button data-tab='queue'>Dalillar</button><button data-tab='registrations'>Arizalar</button><button data-tab='rewards'>Bonuslar</button><button data-tab='participants'>Ishtirokchilar</button><button data-tab='leaderboard'>Leaderboard</button><button data-tab='audit'>Tarix</button></nav><div id='out'></div></main><script>
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+async function api(path,options){var r=await fetch('/api/admin/'+path,Object.assign({headers:{'Content-Type':'application/json'}},options||{}));var j=await r.json();if(!r.ok)throw Error(j.detail||'Xatolik');return j}
+async function load(tab){try{var m=await api('overview');document.getElementById('metrics').innerHTML=[['Ishtirokchi',m.participants],['Tekshiruv',m.pending],['Bonus kutilmoqda',m.rewards],['Muddati o‘tgan',m.overdue]].map(function(x){return '<div class=metric><small>'+x[0]+'</small><h2>'+x[1]+'</h2></div>'}).join('');tab=tab||'queue';var rows=await api(tab);var o=document.getElementById('out');o.dataset.tab=tab;
+if(tab==='queue')o.innerHTML='<h2>Dalillarni tekshirish</h2>'+rows.map(function(x){return '<article><b>#'+x.id+' · '+esc(x.name)+' · '+x.level+'-daraja</b><p>'+esc(x.task)+'</p><small>'+esc(x.phone)+' · '+esc(x.sent)+' · <a target=_blank href="'+esc(x.faceit)+'">FACEIT</a></small><p>'+esc(x.evidence||x.filename||x.kind)+' '+(x.file_id?'<a target=_blank href="/api/admin/submissions/'+x.id+'/file">Faylni ko‘rish</a>':'')+'</p><button class=ok data-review="approved" data-id="'+x.id+'">Tasdiqlash</button><button class=bad data-review="rejected" data-id="'+x.id+'">Rad etish</button><button data-review="needs_more_evidence" data-id="'+x.id+'">Qayta so‘rash</button></article>'}).join('')||'<p>Tekshiruv kutilmayapti.</p>';
+else if(tab==='registrations')o.innerHTML='<h2>Yangi arizalar</h2>'+rows.map(function(x){return '<article><b>'+esc(x.name)+'</b><p>'+esc(x.phone)+' · FACEIT o‘yinlari: '+x.matches+'</p><p><a target=_blank href="'+esc(x.steam)+'">Steam</a> · <a target=_blank href="'+esc(x.faceit)+'">FACEIT</a></p><button class=ok data-reg="approve" data-id="'+x.id+'">Tasdiqlash</button><button class=bad data-reg="reject" data-id="'+x.id+'">Rad etish</button></article>'}).join('')||'<p>Ariza yo‘q.</p>';
+else if(tab==='rewards')o.innerHTML='<h2>Bonuslar</h2>'+rows.map(function(x){return '<article><b>'+esc(x.name)+' · '+x.level+'-daraja · '+Number(x.amount).toLocaleString()+' so‘m</b><p>'+esc(x.phone)+' · '+esc(x.status)+' · muddati: '+esc(x.due)+'</p>'+(x.status!=='paid'?'<button class=ok data-paid="'+x.id+'">Balansga o‘tkazildi</button>':'To‘langan: '+esc(x.paid))+'</article>'}).join('')||'<p>Bonus yo‘q.</p>';
+else if(tab==='participants')o.innerHTML='<h2>Ishtirokchilar</h2><table><tr><th>Nick</th><th>Holat</th><th>Yopilgan</th><th>Telefon</th><th>FACEIT</th></tr>'+rows.map(function(x){return '<tr><td>'+esc(x.name)+'</td><td>'+esc(x.status)+'</td><td>'+Math.min(45,x.level-1)+'/45</td><td>'+esc(x.phone)+'</td><td><a href="'+esc(x.faceit)+'">Profil</a></td></tr>'}).join('')+'</table>';
+else if(tab==='leaderboard')o.innerHTML='<h2>Leaderboard</h2><table><tr><th>#</th><th>Ishtirokchi</th><th>Daraja</th><th>Holat</th></tr>'+rows.map(function(x,i){return '<tr><td>'+ (i+1)+'</td><td>'+esc(x.name)+'</td><td>'+x.level+'/45</td><td>'+esc(x.status)+'</td></tr>'}).join('')+'</table>';
+else o.innerHTML='<h2>Admin harakatlari</h2><table><tr><th>Vaqt</th><th>Admin</th><th>Amal</th><th>Ishtirokchi</th><th>Tafsilot</th></tr>'+rows.map(function(x){return '<tr><td>'+esc(x.at)+'</td><td>'+esc(x.admin)+'</td><td>'+esc(x.action)+'</td><td>'+esc(x.person)+'</td><td>'+esc(x.details)+'</td></tr>'}).join('')+'</table>'
+}catch(e){document.getElementById('out').innerHTML='<article>'+esc(e.message)+'</article>'}}
+document.querySelector('nav').addEventListener('click',function(e){if(e.target.dataset.tab)load(e.target.dataset.tab)});
+document.getElementById('out').addEventListener('click',async function(e){var b=e.target,d=b.dataset;try{
+if(d.review){var reason=d.review==='approved'?'':prompt('Rad etish yoki qayta yuborish izohi:');if(reason===null)return;if(d.review!=='approved'&&!reason.trim())return;await api('submissions/'+d.id+'/review',{method:'POST',body:JSON.stringify({status:d.review,reason:reason})})}
+if(d.reg){var reason=d.reg==='reject'?prompt('Rad etish sababi:'):'';if(reason===null)return;if(d.reg==='reject'&&!reason.trim())return;await api('participants/'+d.id+'/'+d.reg,{method:'POST',body:JSON.stringify({reason:reason})})}
+if(d.paid){if(!confirm('iCafe balansiga bonus kiritilganini tasdiqlaysizmi?'))return;await api('rewards/'+d.paid+'/paid',{method:'POST',body:'{}'})}
+if(d.review||d.reg||d.paid)load(document.getElementById('out').dataset.tab)
+}catch(err){alert(err.message)}});load('queue');setInterval(function(){load(document.getElementById('out').dataset.tab)},60000);
+</script></html>"""
+@app.on_event('startup')
+async def initialize():
+    global poller
+    setup(); asyncio.create_task(reminders()); poller=asyncio.create_task(poll()) if TOKEN else None
+@app.on_event('shutdown')
+async def close():
+    if poller: poller.cancel()
+@app.get('/admin',response_class=HTMLResponse)
+def panel(user=Depends(require_admin)): return HTMLResponse(PAGE)
+@app.get('/health')
+def health(): return {'ok':True,'telegram_configured':bool(TOKEN),'admin_configured':bool(ADMIN_PASSWORD)}
+@app.get('/')
+def home(): return RedirectResponse('/admin')
+@app.get('/api/admin/overview')
+def overview(user=Depends(require_admin)):
+    with connect() as c:
+        return {'participants':c.execute("SELECT COUNT(*) FROM people WHERE status IN ('active','completed')").fetchone()[0],
+                'pending':c.execute("SELECT COUNT(*) FROM submissions WHERE status='pending'").fetchone()[0],
+                'rewards':c.execute("SELECT COUNT(*) FROM rewards WHERE status='pending'").fetchone()[0],
+                'overdue':c.execute("SELECT COUNT(*) FROM rewards WHERE status='overdue'").fetchone()[0]}
+@app.get('/api/admin/queue')
+def queue(user=Depends(require_admin)):
+    with connect() as c:
+        return [{**dict(r),'task':task(r['level'])['task']} for r in c.execute("SELECT s.*,p.name,p.phone,p.faceit FROM submissions s JOIN people p ON p.id=s.person WHERE s.status='pending' ORDER BY s.sent")]
+@app.get('/api/admin/registrations')
+def registrations(user=Depends(require_admin)):
+    with connect() as c:return [dict(x) for x in c.execute("SELECT * FROM people WHERE status='pending' ORDER BY joined")]
+@app.get('/api/admin/participants')
+def participants(user=Depends(require_admin)):
+    with connect() as c:return [dict(x) for x in c.execute("SELECT * FROM people ORDER BY joined DESC")]
+@app.get('/api/admin/rewards')
+def reward_list(user=Depends(require_admin)):
+    with connect() as c:return [dict(x) for x in c.execute("SELECT r.*,p.name,p.phone FROM rewards r JOIN people p ON p.id=r.person ORDER BY r.due DESC")]
+@app.get('/api/admin/leaderboard')
+def leaderboard(user=Depends(require_admin)):
+    with connect() as c:return [dict(x) for x in c.execute("SELECT name,MIN(45,level-1) level,status,finished,approved FROM people WHERE status IN ('active','completed') ORDER BY level DESC,COALESCE(finished,approved),id")]
+@app.get('/api/admin/audit')
+def audit(user=Depends(require_admin)):
+    with connect() as c:return [dict(x) for x in c.execute("SELECT * FROM audit ORDER BY id DESC LIMIT 200")]
+def log(c,user,action,pid=None,sid=None,rid=None,details=None):
+    c.execute("INSERT INTO audit(admin,action,person,submission,reward,details,at) VALUES(?,?,?,?,?,?,?)",
+       (user,action,pid,sid,rid,json.dumps(details or {},ensure_ascii=False),stamp()))
+@app.post('/api/admin/participants/{pid}/approve')
+async def approve(pid:int,user=Depends(require_admin)):
+    with connect() as c:
+        p=c.execute("SELECT * FROM people WHERE id=? AND status='pending'",(pid,)).fetchone()
+        if not p: raise HTTPException(404,'Ariza topilmadi')
+        if (p['matches'] or 0)<100: raise HTTPException(400,'FACEIT uchun 100 o‘yin talabi bajarilmagan')
+        c.execute("UPDATE people SET status='active',level=1,approved=? WHERE id=?",(stamp(),pid))
+        log(c,user,'registration_approved',pid,details={'faceit':p['faceit']})
+    await message(p['tg'],'Registratsiyangiz tasdiqlandi! /task yuborib 1-darajani boshlang.')
+    return {'ok':True}
+@app.post('/api/admin/participants/{pid}/reject')
+async def reject(pid:int,req:Request,user=Depends(require_admin)):
+    reason=(await req.json()).get('reason','').strip()
+    if not reason: raise HTTPException(400,'Rad etish sababini kiriting')
+    with connect() as c:
+        p=c.execute("SELECT * FROM people WHERE id=? AND status='pending'",(pid,)).fetchone()
+        if not p: raise HTTPException(404,'Ariza topilmadi')
+        c.execute("UPDATE people SET status='rejected' WHERE id=?",(pid,)); log(c,user,'registration_rejected',pid,details={'reason':reason})
+    await message(p['tg'],'Arizangiz rad etildi: '+reason); return {'ok':True}
+@app.post('/api/admin/submissions/{sid}/review')
+async def review(sid:int,req:Request,user=Depends(require_admin)):
+    d=await req.json(); status=d.get('status'); reason=(d.get('reason') or '').strip()
+    if status not in ('approved','rejected','needs_more_evidence'): raise HTTPException(400,'Holat noto‘g‘ri')
+    if status!='approved' and not reason: raise HTTPException(400,'Izoh kiritish shart')
+    with connect() as c:
+        s=c.execute("SELECT s.*,p.tg,p.name,p.level current,p.status pstatus FROM submissions s JOIN people p ON p.id=s.person WHERE s.id=?",(sid,)).fetchone()
+        if not s or s['status']!='pending': raise HTTPException(404,'Dalil topilmadi')
+        if s['pstatus']!='active' or s['level']!=s['current']: raise HTTPException(409,'Joriy level mos emas')
+        c.execute("UPDATE submissions SET status=?,reviewed=?,reviewer=?,note=? WHERE id=?",(status,stamp(),user,reason,sid))
+        if status=='approved':
+            lv=s['level']; nxt=lv+1; amount=task(lv)['reward_uzs']
+            if amount:c.execute("INSERT OR IGNORE INTO rewards(person,level,amount,status,due) VALUES(?,?,?,'pending',?)",(s['person'],lv,amount,(datetime.now(timezone.utc)+timedelta(hours=24)).isoformat()))
+            c.execute("UPDATE people SET level=?,status=?,finished=CASE WHEN ?=45 THEN ? ELSE finished END WHERE id=?",(nxt,'completed' if lv==45 else 'active',lv,stamp(),s['person']))
+            log(c,user,'level_approved',s['person'],sid,details={'level':lv,'reward_uzs':amount})
+            note='Daraja '+str(lv)+' tasdiqlandi. '
+            if amount:note+='Bonus '+format(amount,',')+' so‘m 24 soat ichida iCafe balansiga tushiriladi. '
+            note+=('Pass yakunlandi!' if lv==45 else 'Keyingi daraja: '+str(nxt)+'. /task yuboring.')
+        else:
+            log(c,user,'submission_'+status,s['person'],sid,details={'reason':reason})
+            note=('Dalil rad etildi: ' if status=='rejected' else 'Qo‘shimcha dalil so‘raldi: ')+reason+' Qayta yuborish uchun /submit.'
+    await message(s['tg'],note); return {'ok':True}
+@app.post('/api/admin/rewards/{rid}/paid')
+async def paid(rid:int,user=Depends(require_admin)):
+    with connect() as c:
+        r=c.execute("SELECT * FROM rewards WHERE id=?",(rid,)).fetchone()
+        if not r:raise HTTPException(404,'Bonus yo‘q')
+        if r['status']=='paid':raise HTTPException(409,'Avval to‘langan')
+        c.execute("UPDATE rewards SET status='paid',paid=?,paid_by=? WHERE id=?",(stamp(),user,rid))
+        log(c,user,'reward_paid',r['person'],rid=rid,details={'amount':r['amount'],'level':r['level']})
+        p=c.execute("SELECT tg FROM people WHERE id=?",(r['person'],)).fetchone()
+    await message(p['tg'],'Bonus '+format(r['amount'],',')+' so‘m iCafe balansiga o‘tkazildi.')
+    return {'ok':True}
+@app.get('/api/admin/submissions/{sid}/file')
+async def file(sid:int,user=Depends(require_admin)):
+    with connect() as c:s=c.execute("SELECT file_id FROM submissions WHERE id=?",(sid,)).fetchone()
+    if not s or not s['file_id']:raise HTTPException(404,'Fayl yo‘q')
+    if not TOKEN:raise HTTPException(503,'Bot token sozlanmagan')
+    async with httpx.AsyncClient(timeout=60) as x:
+        meta=(await x.get('https://api.telegram.org/bot'+TOKEN+'/getFile',params={'file_id':s['file_id']})).json()['result']
+        f=await x.get('https://api.telegram.org/file/bot'+TOKEN+'/'+meta['file_path'])
+        return Response(f.content,media_type=f.headers.get('content-type','application/octet-stream'),headers={'Content-Disposition':'inline'})
+@app.get('/leaderboard')
+def public_board():
+    with connect() as c:rows=c.execute("SELECT name,MIN(45,level-1) level,status FROM people WHERE status IN ('active','completed') ORDER BY level DESC,COALESCE(finished,approved),id LIMIT 100").fetchall()
+    return [{'nickname':r['name'],'level':r['level'],'status':r['status']} for r in rows]
