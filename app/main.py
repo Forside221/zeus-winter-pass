@@ -79,6 +79,10 @@ async def update(u):
     cmd=text.split()[0].lower().split('@')[0] if text.startswith('/') else ''
     with connect() as c:
         p=c.execute('SELECT * FROM people WHERE tg=?',(tg,)).fetchone()
+        if cmd=='/register' and p and p['status']=='rejected':
+            c.execute("UPDATE people SET status='draft',step='phone',phone=NULL,steam=NULL,faceit=NULL,matches=0 WHERE id=?",(p['id'],))
+            await message(chat,'Qayta ro‘yxatdan o‘tish. Telefon raqamingizni yuboring.',reply_markup={'keyboard':[[{'text':'📱 Telefon raqamimni yuborish','request_contact':True}]],'resize_keyboard':True,'one_time_keyboard':True})
+            return
         if cmd in ('/start','/register') or not p:
             if p and p['status']!='draft':
                 await message(chat,'Siz ro‘yxatdan o‘tgansiz. Buyruqlar: /task, /submit, /status, /leaderboard.')
