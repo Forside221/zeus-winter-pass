@@ -160,14 +160,6 @@ async def reminders():
             for r in rows:
                 c.execute("UPDATE rewards SET status='overdue' WHERE id=?",(r['id'],))
                 await message(ADMIN_CHAT,'Bonus muddati o‘tdi: '+r['name']+' · '+str(r['level'])+'-daraja · '+str(r['amount'])+' so‘m.')
-@app.on_event('startup')
-async def on_start():
-    global poller
-    setup(); asyncio.create_task(reminders())
-    poller=asyncio.create_task(poll()) if TOKEN else None
-@app.on_event('shutdown')
-async def on_stop():
-    if poller: poller.cancel()
 @app.get('/health')
 def health(): return {'ok':True,'telegram_configured':bool(TOKEN),'admin_configured':bool(ADMIN_PASSWORD)}
 @app.get('/')
