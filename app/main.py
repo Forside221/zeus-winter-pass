@@ -67,7 +67,7 @@ async def message(chat,text,**kw):
         except Exception as e: print('Telegram send error',type(e).__name__)
 def valid_url(s,host):
     try:
-        p=urlparse(s.strip()); return p.scheme in ('http','https') and (p.hostname or '').lower().endswith(host)
+        p=urlparse(s.strip()); h=(p.hostname or '').lower(); return p.scheme in ('http','https') and (h==host or h.endswith('.'+host))
     except Exception: return False
 def matches_in(s):
     return list(dict.fromkeys(re.findall(r'(?:www\.)?faceit\.com/[^\s]*/room/([a-zA-Z0-9-]+)',s or '',re.I)))
