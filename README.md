@@ -1,48 +1,41 @@
 # Zeus Winter Pass
 
-Private project for the Zeus Gaming Club Winter Pass (2026–2027): Telegram participant bot and administrator web panel.
+Telegram bot and administrator web panel for the Zeus Gaming Club 2026–2027 CS2 pass.
 
-## Product flow
+## Run it
 
-1. Participant registers through Telegram with phone, Steam profile and FACEIT profile.
-2. Administrator reviews and approves registration in the web panel.
-3. The bot shows the current level and task.
-4. Participant sends evidence (image or URL) through Telegram.
-5. Submission appears in the review queue with participant, level, task, evidence and timestamps.
-6. Administrator approves, rejects with a reason, or requests more evidence.
-7. Approval advances the participant. Any reward is recorded as pending and due within 24 hours.
-8. Administrator marks the iCafe balance credit as paid. Every action is audited.
-9. Leaderboard shows nicknames and progress without exposing phone numbers.
+Requirements: Docker Engine with the Docker Compose plugin and a Telegram bot token from BotFather.
 
-## MVP architecture
+1. Clone this private repository.
+2. Copy `.env.example` to `.env`.
+3. Set `TELEGRAM_BOT_TOKEN`, a long unique `ADMIN_PASSWORD`, and optionally `ADMIN_CHAT_ID` (a private admin chat or group where the bot can send notifications). For separate admin logins, set `ADMIN_USERS_JSON` to a JSON map such as `{"owner":"long-password-1","reviewer":"long-password-2"}`; keep these values secret.
+4. Start the service: `docker compose up -d --build`.
+5. Open `http://localhost:8000/admin` and sign in with the configured admin username/password. The participant bot is available as soon as its token is configured.
 
-- Telegram Bot API: registration, task delivery, evidence submission and status updates.
-- Admin web panel: registrations, evidence review, reward queue, participant profiles and leaderboard.
-- PostgreSQL: one source of truth shared by bot and panel.
-- Private object storage for uploaded evidence.
-- Role-based admin access and audit log for approvals, rejections and payments.
+Without a Telegram token, the web panel still runs, but Telegram registration and notifications are disabled. Check `/health` to see configuration status. Do not expose the panel on the public internet over plain HTTP. Put it behind HTTPS and restrict access to authorized admins.
 
-The bot must not claim a reward is paid automatically. An administrator marks it paid after crediting the iCafe account. FACEIT match evidence can initially be reviewed manually.
+The SQLite database lives in the persistent Docker volume `winterpass-data`. Back it up regularly. Do not commit `.env`, tokens, passwords, database files, or participant evidence.
 
-## Competition rules to encode
+## Participant flow
 
-- Season: 2026-12-15 through 2027-02-28.
-- Levels unlock sequentially; each match can count for one level only.
-- One pass is bound to one phone number, Steam account and FACEIT account.
-- FACEIT tasks require opponents' average level to be no more than two levels below the participant.
-- Consecutive-match tasks require uninterrupted profile history.
-- Staff confirms play on club computers.
-- Rewards are non-transferable iCafe balance, not cash.
-- Reward amounts and milestone rewards must match the official rules PDF.
+- Send `/start` in Telegram; share your own phone number using Telegram's contact button, then provide Steam and FACEIT links and the number of FACEIT matches (minimum 100).
+- An admin reviews the registration in the panel and approves or rejects it.
+- Use `/task` to see the current level, `/submit` to send its proof, `/status` to see progress and `/leaderboard` for standings.
+- Proof may be an image, document, video or URL. FACEIT room IDs are recorded so a match cannot be reused for another level.
+- Admin decisions notify the participant. Non-approval decisions require an explanation.
 
-## Delivery stages
+## Admin panel
 
-1. Confirm reward table and edge cases against the official rules document.
-2. Implement data model, registration and admin approval.
-3. Implement task submissions, evidence review and level progression.
-4. Implement reward ledger, 24-hour reminders and leaderboard.
-5. Add deployment, backups and optional FACEIT API integration.
+The authenticated panel includes registration review, pending evidence, participant progress, rewards, leaderboard and audit history. Approving a level records its completion time, advances the participant and creates a reward due 24 hours later. Admins manually mark iCafe balance credits as paid; the bot never claims payment occurred automatically. Overdue rewards are flagged and sent to the configured admin chat.
 
-## Configuration
+## Season and tasks
 
-Never commit bot tokens, database passwords, or other secrets. Use environment variables and exclude local .env files from version control.
+All 45 tasks are in `app/tasks.json`. The bot stores one participant per Telegram account, phone, Steam profile and FACEIT profile. Screenshots and match evidence still require human review; FACEIT stats and club-computer attendance are not automatically verified.
+
+## Reward note
+
+The rules PDF lists 10,000 UZS per level in levels 2–15 plus a 100,000 UZS milestone at level 15; 15,000 per level in levels 16–30 plus a 100,000 milestone at level 30; and 20,000 per level in levels 31–45 plus an additional 200,000 UZS at the final level. This produces 1,065,000 UZS in total level and milestone credits, while the PDF's printed all-level total is 865,000 UZS. The app follows the individual line items (the explicit extra 200,000 at level 45). Confirm this arithmetic with the club before launching the promotion. Knife/AK-47 season prizes are not cash rewards; final placement is shown on the leaderboard for staff to award under the published rules.
+
+## Security
+
+Use unique admin passwords, restrict panel network access and serve it behind TLS. Bot token and database stay server-side. Evidence retrieval is admin-authenticated. Public `/leaderboard` exposes nicknames and progress only.
