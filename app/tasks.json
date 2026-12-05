@@ -1,0 +1,272 @@
+[
+  {
+    "level": 1,
+    "stage": "Qizish",
+    "task": "Klubning Instagram sahifasiga obuna bo‘lish va o‘yin balansini kamida 30 000 so‘mga to‘ldirish",
+    "reward_uzs": 0
+  },
+  {
+    "level": 2,
+    "stage": "Qizish",
+    "task": "Premier rejimida 2 ta o‘yin o‘ynash",
+    "reward_uzs": 10000
+  },
+  {
+    "level": 3,
+    "stage": "Qizish",
+    "task": "Faceit’da 2 ta o‘yinda g‘alaba qozonish",
+    "reward_uzs": 10000
+  },
+  {
+    "level": 4,
+    "stage": "Qizish",
+    "task": "Bitta o‘yinda 20 ta raqibni o‘ldirish (kill)",
+    "reward_uzs": 10000
+  },
+  {
+    "level": 5,
+    "stage": "Qizish",
+    "task": "Bitta o‘yinda 12 ta headshot kill qilish",
+    "reward_uzs": 10000
+  },
+  {
+    "level": 6,
+    "stage": "Qizish",
+    "task": "Bitta o‘yinda bombani jami 8 marta o‘rnatish yoki zararsizlantirish",
+    "reward_uzs": 10000
+  },
+  {
+    "level": 7,
+    "stage": "Qizish",
+    "task": "Bitta o‘yinda 4 ta MVP yulduzini olish",
+    "reward_uzs": 10000
+  },
+  {
+    "level": 8,
+    "stage": "Qizish",
+    "task": "Premier rejimida 3 ta o‘yinda g‘alaba qozonish",
+    "reward_uzs": 10000
+  },
+  {
+    "level": 9,
+    "stage": "Qizish",
+    "task": "Faceit’da bitta o‘yinda ikki marta bir raundda 3 ta kill (3K) qilish",
+    "reward_uzs": 10000
+  },
+  {
+    "level": 10,
+    "stage": "Qizish",
+    "task": "Faceit o‘yinini 1.4 yoki undan yuqori K/D bilan yakunlash",
+    "reward_uzs": 10000
+  },
+  {
+    "level": 11,
+    "stage": "Qizish",
+    "task": "Bitta o‘yinda jami 10 ta assist qilish",
+    "reward_uzs": 10000
+  },
+  {
+    "level": 12,
+    "stage": "Qizish",
+    "task": "Faceit’da ketma-ket 2 marta g‘alaba qozonish",
+    "reward_uzs": 10000
+  },
+  {
+    "level": 13,
+    "stage": "Qizish",
+    "task": "Faceit o‘yinini 95 yoki undan yuqori ADR bilan yakunlash",
+    "reward_uzs": 10000
+  },
+  {
+    "level": 14,
+    "stage": "Qizish",
+    "task": "Faceit’da 1v2 clutch yutish",
+    "reward_uzs": 10000
+  },
+  {
+    "level": 15,
+    "stage": "Qizish",
+    "task": "Faceit’da bitta o‘yinda 25 ta kill qilish",
+    "reward_uzs": 110000
+  },
+  {
+    "level": 16,
+    "stage": "Qiyin",
+    "task": "Faceit’da bitta raundda 4 ta kill (4K) qilish",
+    "reward_uzs": 15000
+  },
+  {
+    "level": 17,
+    "stage": "Qiyin",
+    "task": "Premier rejimida ketma-ket 3 marta g‘alaba qozonish",
+    "reward_uzs": 15000
+  },
+  {
+    "level": 18,
+    "stage": "Qiyin",
+    "task": "Faceit o‘yinini 1.6 yoki undan yuqori K/D bilan yakunlash va g‘alaba qozonish",
+    "reward_uzs": 15000
+  },
+  {
+    "level": 19,
+    "stage": "Qiyin",
+    "task": "O‘yinni 55%+ headshot ko‘rsatkichi bilan yakunlash (kamida 18 kill)",
+    "reward_uzs": 15000
+  },
+  {
+    "level": 20,
+    "stage": "Qiyin",
+    "task": "Bitta o‘yinda 3 ta clutch yutish",
+    "reward_uzs": 15000
+  },
+  {
+    "level": 21,
+    "stage": "Qiyin",
+    "task": "Faceit’da ketma-ket 3 marta g‘alaba qozonish",
+    "reward_uzs": 15000
+  },
+  {
+    "level": 22,
+    "stage": "Qiyin",
+    "task": "Faceit’da bitta o‘yinda 2 ta clutch yutish",
+    "reward_uzs": 15000
+  },
+  {
+    "level": 23,
+    "stage": "Qiyin",
+    "task": "Faceit o‘yinini 100 yoki undan yuqori ADR bilan yakunlash",
+    "reward_uzs": 15000
+  },
+  {
+    "level": 24,
+    "stage": "Qiyin",
+    "task": "Faceit’da bitta o‘yinda 30 ta kill qilish",
+    "reward_uzs": 15000
+  },
+  {
+    "level": 25,
+    "stage": "Qiyin",
+    "task": "Faceit’da 1v3 clutch yutish",
+    "reward_uzs": 15000
+  },
+  {
+    "level": 26,
+    "stage": "Qiyin",
+    "task": "Premier rejimida ketma-ket 4 marta g‘alaba qozonish",
+    "reward_uzs": 15000
+  },
+  {
+    "level": 27,
+    "stage": "Qiyin",
+    "task": "Faceit o‘yinini 1.8 yoki undan yuqori K/D bilan yakunlash va g‘alaba qozonish",
+    "reward_uzs": 15000
+  },
+  {
+    "level": 28,
+    "stage": "Qiyin",
+    "task": "Faceit’da 2 ta turli o‘yinda 4K qilish",
+    "reward_uzs": 15000
+  },
+  {
+    "level": 29,
+    "stage": "Qiyin",
+    "task": "Faceit’da ketma-ket 4 marta g‘alaba qozonish",
+    "reward_uzs": 15000
+  },
+  {
+    "level": 30,
+    "stage": "Qiyin",
+    "task": "Faceit’da ace (bitta raundda 5 kill) qilish",
+    "reward_uzs": 115000
+  },
+  {
+    "level": 31,
+    "stage": "Xardkor",
+    "task": "Faceit o‘yinini 110+ ADR bilan yakunlash va g‘alaba qozonish",
+    "reward_uzs": 20000
+  },
+  {
+    "level": 32,
+    "stage": "Xardkor",
+    "task": "Faceit o‘yinlarida jami 100 ta kill qilish",
+    "reward_uzs": 20000
+  },
+  {
+    "level": 33,
+    "stage": "Xardkor",
+    "task": "Faceit’da bitta o‘yinda 30 ta kill qilish",
+    "reward_uzs": 20000
+  },
+  {
+    "level": 34,
+    "stage": "Xardkor",
+    "task": "Faceit’da 5 ta o‘yinda g‘alaba qozonish (ketma-ket bo‘lishi shart emas)",
+    "reward_uzs": 20000
+  },
+  {
+    "level": 35,
+    "stage": "Xardkor",
+    "task": "Faceit’da bitta raundda 4 ta kill qilish va shu o‘yinda g‘alaba qozonish",
+    "reward_uzs": 20000
+  },
+  {
+    "level": 36,
+    "stage": "Xardkor",
+    "task": "Faceit’da ketma-ket 3 ta o‘yinni 1.35+ K/D bilan o‘tkazish",
+    "reward_uzs": 20000
+  },
+  {
+    "level": 37,
+    "stage": "Xardkor",
+    "task": "Faceit o‘yinini 65%+ headshot bilan yakunlash (kamida 18 kill)",
+    "reward_uzs": 20000
+  },
+  {
+    "level": 38,
+    "stage": "Xardkor",
+    "task": "Faceit o‘yinlarida jami 8 ta multikill (3K va undan yuqori) qilish",
+    "reward_uzs": 20000
+  },
+  {
+    "level": 39,
+    "stage": "Xardkor",
+    "task": "Faceit’da 13:6 yoki undan yirik g‘alaba va jamoada kill bo‘yicha top-2",
+    "reward_uzs": 20000
+  },
+  {
+    "level": 40,
+    "stage": "Xardkor",
+    "task": "Faceit o‘yinlarida jami 150 ta kill qilish",
+    "reward_uzs": 20000
+  },
+  {
+    "level": 41,
+    "stage": "Xardkor",
+    "task": "Faceit o‘yinini 120+ ADR bilan yakunlash va g‘alaba qozonish",
+    "reward_uzs": 20000
+  },
+  {
+    "level": 42,
+    "stage": "Xardkor",
+    "task": "Faceit’da ketma-ket 4 ta o‘yinni 95+ ADR bilan o‘tkazish",
+    "reward_uzs": 20000
+  },
+  {
+    "level": 43,
+    "stage": "Xardkor",
+    "task": "Faceit o‘yinini 2.0+ K/D (kamida 22 kill) bilan yakunlash va g‘alaba qozonish",
+    "reward_uzs": 20000
+  },
+  {
+    "level": 44,
+    "stage": "Xardkor",
+    "task": "Faceit’da 8 ta o‘yinda g‘alaba qozonish (ketma-ket bo‘lishi shart emas)",
+    "reward_uzs": 20000
+  },
+  {
+    "level": 45,
+    "stage": "Xardkor",
+    "task": "Final: Faceit o‘yinida 1.8+ K/D, 105+ ADR va kamida 25 kill bilan g‘alaba qozonish",
+    "reward_uzs": 220000
+  }
+]
