@@ -13,7 +13,7 @@ import httpx
 
 ENDPOINT = "https://api.steampowered.com/ICSGOPlayers_730/GetNextMatchSharingCode/v1/"
 STEAM_ID_RE = re.compile(r"^7656119\d{10}$")
-AUTH_CODE_RE = re.compile(r"^[A-Z0-9]{4}-[A-Z0-9]{5}-[A-Z0-9]{4}$", re.I)
+AUTH_CODE_RE = re.compile(r"^[A-Z0-9]{4}(?:-[A-Z0-9]{4}){2}$", re.I)
 SHARE_CODE_RE = re.compile(r"^CSGO(?:-[A-Z0-9]{5}){5}$", re.I)
 
 
@@ -83,7 +83,7 @@ async def get_next_match_code(
     if response.status_code in (403, 401):
         raise SteamHistoryError("invalid_auth_code", "Steam match-history kodi noto‘g‘ri yoki bekor qilingan.")
     if response.status_code in (429, 503):
-        raise SteamHistoryError("steam_rate_limited", "Steam vaqtincha ko‘p so‘rov авч байна. Хэсэг хүлээгээд дахин оролдоно уу.")
+        raise SteamHistoryError("steam_rate_limited", "Steam vaqtincha so‘rovlarni chekladi. Biroz kutib, qayta urinib ko‘ring.")
     if response.status_code != 200:
         raise SteamHistoryError("steam_error", "Steam match-history so‘rovini bajarib bo‘lmadi.")
 
