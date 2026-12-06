@@ -9,6 +9,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from app.cs2_history import get_next_match_code, SteamHistoryError
 from app.steam_secrets import encrypt_auth_code, normalize_auth_code, normalize_match_code, SecretConfigurationError
 from app.faceit_client import verify_account as verify_faceit_account, FaceitError
+from app.icafe_client import ICafeClient, ICafeError
 
 BASE=Path(__file__).parent
 TASKS=json.loads((BASE/'tasks.json').read_text(encoding='utf-8'))
@@ -20,6 +21,9 @@ ADMIN_USERS=json.loads(os.getenv('ADMIN_USERS_JSON','{}'))
 DB=os.getenv('DB_PATH','/data/winterpass.db')
 PUBLIC_BASE_URL=os.getenv('PUBLIC_BASE_URL','').strip().rstrip('/')
 FACEIT_API_KEY=os.getenv('FACEIT_API_KEY','').strip()
+ICAFE_API_BASE_URL=os.getenv('ICAFE_API_BASE_URL','').strip().rstrip('/')
+ICAFE_API_KEY=os.getenv('ICAFE_API_KEY','').strip()
+ICAFE_CLUB_ID=os.getenv('ICAFE_CLUB_ID','').strip()
 Path(DB).parent.mkdir(parents=True,exist_ok=True)
 app=FastAPI(title='Zeus Winter Pass')
 basic=HTTPBasic()
@@ -35,7 +39,7 @@ def setup():
     with connect() as c:
         c.executescript("""
         CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY, tg INTEGER UNIQUE NOT NULL, name TEXT NOT NULL,
-          phone TEXT, icafe_login TEXT, steam TEXT, steam_id TEXT, steam_auth_encrypted TEXT, match_cursor TEXT,
+          phone TEXT, icafe_login TEXT, icafe_member_id TEXT, steam TEXT, steam_id TEXT, steam_auth_encrypted TEXT, match_cursor TEXT,
           faceit TEXT, faceit_id TEXT, faceit_steam_id TEXT, matches INTEGER DEFAULT 0, status TEXT DEFAULT 'draft',
           step TEXT, waiting INTEGER DEFAULT 0, level INTEGER DEFAULT 1, joined TEXT, approved TEXT, finished TEXT);
         CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES people(id),
@@ -55,7 +59,7 @@ def setup():
         CREATE INDEX IF NOT EXISTS submission_queue ON submissions(status,sent);
         """)
         columns={r['name'] for r in c.execute('PRAGMA table_info(people)')}
-        for name,kind in [('icafe_login','TEXT'),('steam_id','TEXT'),('steam_auth_encrypted','TEXT'),('match_cursor','TEXT'),('faceit_id','TEXT'),('faceit_steam_id','TEXT')]:
+        for name,kind in [('icafe_login','TEXT'),('icafe_member_id','TEXT'),('steam_id','TEXT'),('steam_auth_encrypted','TEXT'),('match_cursor','TEXT'),('faceit_id','TEXT'),('faceit_steam_id','TEXT')]:
             if name not in columns: c.execute('ALTER TABLE people ADD COLUMN '+name+' '+kind)
         c.execute("UPDATE people SET step='icafe' WHERE status='draft' AND icafe_login IS NULL AND step IN ('steam','faceit','matches')")
         c.execute("UPDATE people SET step='faceit',matches=0,faceit_id=NULL,faceit_steam_id=NULL WHERE status='draft' AND icafe_login IS NOT NULL AND step='matches'")
@@ -123,7 +127,7 @@ async def update(u):
     with connect() as c:
         p=c.execute('SELECT * FROM people WHERE tg=?',(tg,)).fetchone()
         if cmd=='/register' and p and p['status']=='rejected':
-            c.execute("UPDATE people SET status='draft',step='phone',phone=NULL,icafe_login=NULL,steam=NULL,steam_id=NULL,steam_auth_encrypted=NULL,match_cursor=NULL,faceit=NULL,faceit_id=NULL,faceit_steam_id=NULL,matches=0 WHERE id=?",(p['id'],))
+            c.execute("UPDATE people SET status='draft',step='phone',phone=NULL,icafe_login=NULL,icafe_member_id=NULL,steam=NULL,steam_id=NULL,steam_auth_encrypted=NULL,match_cursor=NULL,faceit=NULL,faceit_id=NULL,faceit_steam_id=NULL,matches=0 WHERE id=?",(p['id'],))
             await message(chat,'Qayta ro‘yxatdan o‘tish. Telefon raqamingizni yuboring.',reply_markup={'keyboard':[[{'text':'📱 Telefon raqamimni yuborish','request_contact':True}]],'resize_keyboard':True,'one_time_keyboard':True})
             return
         if cmd in ('/start','/register') or not p:
@@ -165,8 +169,16 @@ async def update(u):
             elif step=='icafe':
                 if not re.fullmatch(r'[A-Za-z0-9_.@-]{2,64}',text):
                     await message(chat,'iCafe login noto‘g‘ri ko‘rinishda. Loginni qayta yuboring.'); return
-                c.execute("UPDATE people SET icafe_login=?,step='faceit' WHERE id=?",(text,p['id']))
-                await message(chat,'FACEIT profil havolasini yuboring.')
+                try:
+                    async with ICafeClient(ICAFE_API_BASE_URL,ICAFE_API_KEY,ICAFE_CLUB_ID) as icafe:
+                        member=await icafe.resolve_member(text)
+                except ICafeError as exc:
+                    await message(chat,str(exc)); return
+                other=c.execute("SELECT 1 FROM people WHERE id<>? AND icafe_member_id=? AND status IN ('draft','pending','active','completed')",(p['id'],member.member_id)).fetchone()
+                if other:
+                    await message(chat,'Bu iCafe akkaunti boshqa ishtirokchiga bog‘langan. Klub xodimiga murojaat qiling.'); return
+                c.execute("UPDATE people SET icafe_login=?,icafe_member_id=?,step='faceit' WHERE id=?",(member.login,member.member_id,p['id']))
+                await message(chat,'iCafe akkauntingiz tekshirildi. Endi FACEIT profil havolasini yuboring.')
             elif step=='faceit':
                 if not valid_url(text,'faceit.com'):
                     await message(chat,'FACEIT profil havolasi noto‘g‘ri.'); return
@@ -398,6 +410,8 @@ async def save_steam_connection(request:Request):
         if not person: raise HTTPException(404,'Ishtirokchi topilmadi.')
         if person['steam_id'] and person['steam_id']!=row['steam_id']:
             raise HTTPException(409,'Passga ulangan Steam akkauntni almashtirib bo‘lmaydi.')
+        if person['step']=='steam_auth' and (not person['icafe_member_id'] or not person['faceit_id'] or person['faceit_steam_id']!=row['steam_id']):
+            raise HTTPException(409,'iCafe, FACEIT yoki Steam avtomatik tekshiruvi to‘liq yakunlanmagan.')
         if person['status'] in ('active','completed') and not person['steam_id']:
             raise HTTPException(409,'Pass boshlangan; Steam akkauntni keyin ulab bo‘lmaydi. Admin bilan bog‘laning.')
         if person['faceit_steam_id'] and person['faceit_steam_id']!=row['steam_id']:
@@ -410,13 +424,13 @@ async def save_steam_connection(request:Request):
             raise HTTPException(400,str(exc))
         c.execute("""UPDATE people SET steam=?,steam_id=?,steam_auth_encrypted=?,
           match_cursor=CASE WHEN steam_id IS NULL THEN ? ELSE match_cursor END,
-          status=CASE WHEN step='steam_auth' THEN 'pending' ELSE status END,
+          status=CASE WHEN step='steam_auth' THEN 'active' ELSE status END,
+          approved=CASE WHEN step='steam_auth' THEN ? ELSE approved END,
           step=CASE WHEN step='steam_auth' THEN NULL ELSE step END WHERE id=?""",
-          ('https://steamcommunity.com/profiles/'+row['steam_id'],row['steam_id'],encrypted,match_code,person['id']))
+          ('https://steamcommunity.com/profiles/'+row['steam_id'],row['steam_id'],encrypted,match_code,stamp(),person['id']))
         c.execute('UPDATE steam_connect_tokens SET used_at=? WHERE token_hash=?',(stamp(),row['token_hash']))
         tg=person['tg']; was_registration=person['step']=='steam_auth'
-    await message(tg,'Steam match-history ulanishi muvaffaqiyatli saqlandi.'+(' Arizangiz adminga yuborildi.' if was_registration else ''))
-    if was_registration: await message(ADMIN_CHAT,'Yangi ro‘yxatdan o‘tish arizasi: Steam OpenID va match-history ulanishi tasdiqlandi. Paneldan tekshiring.')
+    await message(tg,'Steam match-history ulanishi muvaffaqiyatli saqlandi.'+(' Ro‘yxatdan o‘tish avtomatik tasdiqlandi. /task bilan 1-levelni boshlang.' if was_registration else ''))
     response=Response(content='{"ok":true}',media_type='application/json')
     response.delete_cookie('zeus_connect',path='/',secure=True,httponly=True,samesite='lax')
     response.headers['Cache-Control']='no-store'
@@ -434,19 +448,20 @@ def health():
         encrypt_auth_code('0000-0000-0000'); encryption_ready=True
     except SecretConfigurationError:
         encryption_ready=False
-    admin_ready=bool(ADMIN_PASSWORD or ADMIN_USERS)
     faceit_ready=bool(FACEIT_API_KEY)
-    registration_ready=bool(TOKEN and admin_ready and faceit_ready and encryption_ready and secure_url)
+    icafe_ready=bool(ICAFE_API_BASE_URL and ICAFE_API_KEY and ICAFE_CLUB_ID)
+    registration_ready=bool(TOKEN and faceit_ready and icafe_ready and encryption_ready and secure_url)
     return {
         'ok':True,
         'registration_ready':registration_ready,
+        'full_automation_ready':False,
         'telegram_configured':bool(TOKEN),
-        'admin_configured':admin_ready,
         'faceit_api_configured':faceit_ready,
+        'icafe_api_configured':icafe_ready,
         'steam_encryption_configured':encryption_ready,
         'steam_connection_url_configured':secure_url,
         'level_automatic_verification':False,
-        'icafe_automatic_verification':False,
+        'icafe_session_verification':False,
         'icafe_automatic_credit':False
     }
 @app.get('/')
@@ -562,3 +577,4 @@ async def file(sid:int,user=Depends(require_admin)):
 def public_board():
     with connect() as c:rows=c.execute("SELECT name,MIN(45,level-1) level,status FROM people WHERE status IN ('active','completed') ORDER BY level DESC,COALESCE((SELECT at FROM progress WHERE person=people.id AND level=MIN(45,people.level-1)),approved),id LIMIT 100").fetchall()
     return [{'nickname':r['name'],'level':r['level'],'status':r['status']} for r in rows]
+
