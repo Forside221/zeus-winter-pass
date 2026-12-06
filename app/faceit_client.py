@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import re
 import time
 from dataclasses import dataclass
 from urllib.parse import unquote, urlparse
@@ -94,6 +93,8 @@ async def verify_account(
     http = client or httpx.AsyncClient(timeout=20)
     try:
         player = await _get_json(http, "/players", key, {"nickname": nickname, "game": "cs2"})
+        if not isinstance(player, dict):
+            raise FaceitError("bad_profile", "FACEIT profili kutilmagan formatda qaytdi.")
         player_id = player.get("player_id")
         if not isinstance(player_id, str) or not player_id:
             raise FaceitError("bad_profile", "FACEIT profilidan player ID olinmadi.")
@@ -102,7 +103,7 @@ async def verify_account(
         linked_steam_id = str(game.get("game_player_id") or "").strip()
         if not linked_steam_id:
             raise FaceitError("steam_not_linked", "FACEIT profilida Steam akkaunti bog‘lanmagan.")
-        if linked_steam_id != steam_id:
+        if steam_id and linked_steam_id != steam_id:
             raise FaceitError("account_mismatch", "FACEIT va Steam profillari bir-biriga mos emas.")
 
         count = 0
