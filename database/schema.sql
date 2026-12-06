@@ -1,3 +1,0 @@
--- Reference only: the MVP uses SQLite and creates/migrates its schema at startup
--- in app/main.py::setup(). Do not apply this PostgreSQL schema.
--- Back up the persistent /data/winterpass.db volume regularly.
