@@ -4,6 +4,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
+      PORT: 8000
       DB_PATH: /data/winterpass.db
     ports:
       - "127.0.0.1:8000:8000"
