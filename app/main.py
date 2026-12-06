@@ -366,6 +366,14 @@ async def steam_callback(request:Request,nonce:str=''):
         row=connect_row_from_cookie(request,c)
         if not row or not secrets.compare_digest(row['openid_nonce'] or '',nonce):
             raise HTTPException(410,'Ulanish havolasi yaroqsiz yoki muddati tugagan.')
+        person=c.execute('SELECT steam_id,status FROM people WHERE id=?',(row['person'],)).fetchone()
+        if not person: raise HTTPException(404,'Ishtirokchi topilmadi.')
+        if person['steam_id'] and person['steam_id']!=steam_id:
+            raise HTTPException(409,'Passga ulangan Steam akkauntni almashtirib bo‘lmaydi.')
+        if person['status'] in ('active','completed') and not person['steam_id']:
+            raise HTTPException(409,'Pass boshlangan akkauntga yangi Steam profil ulab bo‘lmaydi.')
+        owner=c.execute("SELECT id FROM people WHERE steam_id=? AND id<>? AND status IN ('pending','active','completed')",(steam_id,row['person'])).fetchone()
+        if owner: raise HTTPException(409,'Bu Steam akkaunti boshqa passga bog‘langan.')
         c.execute('UPDATE steam_connect_tokens SET steam_id=?,openid_nonce=NULL WHERE token_hash=?',(steam_id,row['token_hash']))
     return RedirectResponse('/connect?steam=1',status_code=303)
 
