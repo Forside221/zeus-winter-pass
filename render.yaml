@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: zeus-winter-pass-bot
+    runtime: docker
+    plan: 0.5c-512mb
+    region: frankfurt
+    numInstances: 1
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    disk:
+      name: winterpass-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: DB_PATH
+        value: /data/winterpass.db
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: FERNET_KEY
+        sync: false
+      - key: PUBLIC_BASE_URL
+        fromService:
+          name: zeus-winter-pass-bot
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
