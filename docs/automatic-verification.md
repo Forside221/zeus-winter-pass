@@ -18,7 +18,7 @@ Before activation, verify that the iCafe login resolves to a member in the club'
 ## Level check button
 
 A participant presses “Tekshirish” for their current level. The server then:
-1. Fetches new Valve matchmaking history using the participant's Game Authentication Code and the server's Steam Web API credentials.
+1. Fetches new Valve matchmaking history using the SteamID verified by Steam OpenID, the participant's encrypted Game Authentication Code, and their latest known match-sharing code. The participant does not provide a Steam Web API key.
 2. Fetches FACEIT match history and statistics with the club's FACEIT API key.
 3. Evaluates the current level's criteria against the relevant match or uninterrupted run of matches.
 4. Checks the iCafe session log for the same member login and a club PC session overlapping the match start/end time.
@@ -44,7 +44,7 @@ The iCafe integration must expose member identity, PC identifier, session start/
 Do not enable automatic prize credits until the club confirms:
 1. iCafe product/vendor, cafe ID, member lookup and balance-credit API endpoints, and the API credential's permitted operations.
 2. A static server IP if the iCafe provider requires an IP allowlist.
-3. A secure Steam Web API key owned by the club/server, separate from each player's CS2 Game Authentication Code.
+3. A club-owned FACEIT API credential and documented access to the iCafe session and balance APIs. The current CS2 match-history method uses the participant's SteamID, Game Authentication Code and known match-sharing code; it does not ask participants for a Steam Web API key.
 4. FACEIT API access and the match/player fields needed to verify every task.
 5. Whether CS2 Premier stats for each task can be derived from Valve match history/replays and whether any task must remain staff-reviewed.
 6. The official reward arithmetic. The current rules' displayed total differs from summing its explicit level/milestone line items.
