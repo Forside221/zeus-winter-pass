@@ -8,7 +8,7 @@ Requirements: Docker Engine with the Docker Compose plugin and a Telegram bot to
 
 1. Clone this private repository.
 2. Copy `.env.example` to `.env`.
-3. Set `TELEGRAM_BOT_TOKEN`, a long unique `ADMIN_PASSWORD`, and optionally `ADMIN_CHAT_ID` (a private admin chat or group where the bot can send notifications). For separate admin logins, set `ADMIN_USERS_JSON` to a JSON map such as `{"owner":"long-password-1","reviewer":"long-password-2"}`; keep these values secret.
+3. Set `TELEGRAM_BOT_TOKEN`, a long unique `ADMIN_PASSWORD`, the real public HTTPS origin in `PUBLIC_BASE_URL`, and a generated `FERNET_KEY`. Optionally set `ADMIN_CHAT_ID` (a private admin chat or group where the bot can send notifications). For separate admin logins, set `ADMIN_USERS_JSON` to a JSON map such as `{"owner":"long-password-1","reviewer":"long-password-2"}`; keep these values secret.
 4. Start the service: `docker compose up -d --build`.
 5. Open `http://localhost:8000/admin` and sign in with the configured admin username/password. The participant bot is available as soon as its token is configured.
 
