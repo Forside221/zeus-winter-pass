@@ -79,6 +79,11 @@ def valid_url(s,host):
     try:
         p=urlparse(s.strip()); h=(p.hostname or '').lower(); return p.scheme in ('http','https') and (h==host or h.endswith('.'+host))
     except Exception: return False
+def canonical_profile(s):
+    p=urlparse((s or '').strip())
+    host=(p.hostname or '').lower()
+    if host.startswith('www.'): host=host[4:]
+    return host+(p.path or '').rstrip('/').lower()
 def matches_in(s):
     return list(dict.fromkeys(re.findall(r'(?:www\.)?faceit\.com/[^\s]*/room/([a-zA-Z0-9-]+)',s or '',re.I)))
 
@@ -118,7 +123,7 @@ async def update(u):
             return
         if cmd in ('/start','/register') or not p:
             if p and p['status']!='draft':
-                await message(chat,'Siz ro‘yxatdan o‘tgansiz. Buyruqlar: /task, /submit, /status, /leaderboard, /connectsteam, /disconnectsteam.')
+                await message(chat,'Siz ro‘yxatdan o‘tgansiz. Buyruqlar: /task, /submit, /status, /leaderboard, /connectsteam.')
                 return
             if p and p['status']=='draft':
                 prompts={'icafe':'iCafe loginini yuboring.','faceit':'FACEIT profil havolasini yuboring.','matches':'FACEIT o‘yinlari sonini yuboring (kamida 100).','steam_auth':'Steam ulashni davom ettirish uchun /connectsteam yuboring.'}
@@ -131,19 +136,17 @@ async def update(u):
             return
         p=c.execute('SELECT * FROM people WHERE tg=?',(tg,)).fetchone()
         if cmd=='/connectsteam':
-            allowed=p['status'] in ('active','pending') or (p['status']=='draft' and p['step']=='steam_auth')
+            allowed=(p['status']=='draft' and p['step']=='steam_auth') or p['status']=='pending' or (p['status'] in ('active','completed') and bool(p['steam_id']))
             if not allowed:
-                await message(chat,'Avval /register orqali ro‘yxatdan o‘ting.'); return
+                await message(chat,'Pass boshlangan akkauntni ulash uchun admin bilan bog‘laning.'); return
             try: base=secure_base_url()
             except HTTPException:
                 await message(chat,'Xavfsiz ulanish sahifasi hozircha sozlanmagan.'); return
             link=base+'/connect#'+issue_connect_token(c,p['id'])
-            await message(chat,'Steam ulanish havolasi 20 daqiqa amal qiladi. Steam parolingizni kiritmang:')
+            note='Steam ulanish havolasi 20 daqiqa amal qiladi. Steam parolingizni kiritmang.'
+            if p['steam_id']: note+=' Akkauntni almashtirish bloklangan; bu havola faqat shu Steam akkauntining kodini yangilaydi.'
+            await message(chat,note)
             await message(chat,link); return
-        if cmd=='/disconnectsteam':
-            c.execute('UPDATE people SET steam=NULL,steam_id=NULL,steam_auth_encrypted=NULL,match_cursor=NULL WHERE id=?',(p['id'],))
-            c.execute('DELETE FROM steam_connect_tokens WHERE person=?',(p['id'],))
-            await message(chat,'Steam ulanishi botdan o‘chirildi. Steam sahifasida eski Authentication Code’ni ham Revoke qiling. Qayta ulash uchun /connectsteam yuboring.'); return
         if p['status']=='draft':
             step=p['step']
             if step=='phone':
@@ -269,7 +272,7 @@ async def initialize():
     if TOKEN:
         try:
             await telegram('deleteWebhook',{'drop_pending_updates':False})
-            await telegram('setMyCommands',{'commands':[{'command':'task','description':'Joriy daraja vazifasi'},{'command':'submit','description':'Vazifa dalilini yuborish'},{'command':'status','description':'Pass holatim'},{'command':'leaderboard','description':'Ishtirokchilar reytingi'},{'command':'connectsteam','description':'Steam ulanishini qo‘shish yoki yangilash'},{'command':'disconnectsteam','description':'Steam ulanishini uzish'}]})
+            await telegram('setMyCommands',{'commands':[{'command':'task','description':'Joriy daraja vazifasi'},{'command':'submit','description':'Vazifa dalilini yuborish'},{'command':'status','description':'Pass holatim'},{'command':'leaderboard','description':'Ishtirokchilar reytingi'},{'command':'connectsteam','description':'Shu Steam akkauntining kodini yangilash'}]})
         except Exception as e: print('Telegram initialization error',type(e).__name__)
     poller=asyncio.create_task(poll()) if TOKEN else None
 @app.on_event('shutdown')
