@@ -126,6 +126,20 @@ async def update(u):
                 reply_markup={'keyboard':[[{'text':'📱 Telefon raqamimni yuborish','request_contact':True}]],'resize_keyboard':True,'one_time_keyboard':True})
             return
         p=c.execute('SELECT * FROM people WHERE tg=?',(tg,)).fetchone()
+        if cmd=='/connectsteam':
+            allowed=p['status'] in ('active','pending') or (p['status']=='draft' and p['step']=='steam_auth')
+            if not allowed:
+                await message(chat,'Avval /register orqali ro‘yxatdan o‘ting.'); return
+            try: base=secure_base_url()
+            except HTTPException:
+                await message(chat,'Xavfsiz ulanish sahifasi hozircha sozlanmagan.'); return
+            link=base+'/connect#'+issue_connect_token(c,p['id'])
+            await message(chat,'Steam ulanish havolasi 20 daqiqa amal qiladi. Steam parolingizni kiritmang:')
+            await message(chat,link); return
+        if cmd=='/disconnectsteam':
+            c.execute('UPDATE people SET steam=NULL,steam_id=NULL,steam_auth_encrypted=NULL,match_cursor=NULL WHERE id=?',(p['id'],))
+            c.execute('DELETE FROM steam_connect_tokens WHERE person=?',(p['id'],))
+            await message(chat,'Steam ulanishi botdan o‘chirildi. Steam sahifasida eski Authentication Code’ni ham Revoke qiling. Qayta ulash uchun /connectsteam yuboring.'); return
         if p['status']=='draft':
             step=p['step']
             if step=='phone':
@@ -251,7 +265,7 @@ async def initialize():
     if TOKEN:
         try:
             await telegram('deleteWebhook',{'drop_pending_updates':False})
-            await telegram('setMyCommands',{'commands':[{'command':'task','description':'Joriy daraja vazifasi'},{'command':'submit','description':'Vazifa dalilini yuborish'},{'command':'status','description':'Pass holatim'},{'command':'leaderboard','description':'Ishtirokchilar reytingi'}]})
+            await telegram('setMyCommands',{'commands':[{'command':'task','description':'Joriy daraja vazifasi'},{'command':'submit','description':'Vazifa dalilini yuborish'},{'command':'status','description':'Pass holatim'},{'command':'leaderboard','description':'Ishtirokchilar reytingi'},{'command':'connectsteam','description':'Steam ulanishini qo‘shish yoki yangilash'},{'command':'disconnectsteam','description':'Steam ulanishini uzish'}]})
         except Exception as e: print('Telegram initialization error',type(e).__name__)
     poller=asyncio.create_task(poll()) if TOKEN else None
 @app.on_event('shutdown')
@@ -273,16 +287,16 @@ def overview(user=Depends(require_admin)):
 @app.get('/api/admin/queue')
 def queue(user=Depends(require_admin)):
     with connect() as c:
-        return [{**dict(r),'task':task(r['level'])['task']} for r in c.execute("SELECT s.*,p.name,p.phone,p.faceit FROM submissions s JOIN people p ON p.id=s.person WHERE s.status='pending' ORDER BY s.sent")]
+        return [{**dict(r),'task':task(r['level'])['task']} for r in c.execute("SELECT s.*,p.name,p.phone,p.icafe_login,p.steam,p.steam_id,p.faceit FROM submissions s JOIN people p ON p.id=s.person WHERE s.status='pending' ORDER BY s.sent")]
 @app.get('/api/admin/registrations')
 def registrations(user=Depends(require_admin)):
-    with connect() as c:return [dict(x) for x in c.execute("SELECT * FROM people WHERE status='pending' ORDER BY joined")]
+    with connect() as c:return [dict(x) for x in c.execute("SELECT id,tg,name,phone,icafe_login,steam,steam_id,faceit,matches,status,level,joined FROM people WHERE status='pending' ORDER BY joined")]
 @app.get('/api/admin/participants')
 def participants(user=Depends(require_admin)):
-    with connect() as c:return [dict(x) for x in c.execute("SELECT * FROM people ORDER BY joined DESC")]
+    with connect() as c:return [dict(x) for x in c.execute("SELECT id,tg,name,phone,icafe_login,steam,steam_id,faceit,matches,status,level,joined,approved,finished FROM people ORDER BY joined DESC")]
 @app.get('/api/admin/rewards')
 def reward_list(user=Depends(require_admin)):
-    with connect() as c:return [dict(x) for x in c.execute("SELECT r.*,p.name,p.phone FROM rewards r JOIN people p ON p.id=r.person ORDER BY r.due DESC")]
+    with connect() as c:return [dict(x) for x in c.execute("SELECT r.*,p.name,p.phone,p.icafe_login FROM rewards r JOIN people p ON p.id=r.person ORDER BY r.due DESC")]
 @app.get('/api/admin/leaderboard')
 def leaderboard(user=Depends(require_admin)):
     with connect() as c:return [dict(x) for x in c.execute("SELECT name,MIN(45,level-1) level,status,finished,approved FROM people WHERE status IN ('active','completed') ORDER BY level DESC,COALESCE((SELECT at FROM progress WHERE person=people.id AND level=MIN(45,people.level-1)),approved),id")]
