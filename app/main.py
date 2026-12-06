@@ -372,7 +372,7 @@ async def steam_callback(request:Request,nonce:str=''):
             raise HTTPException(409,'Passga ulangan Steam akkauntni almashtirib bo‘lmaydi.')
         if person['status'] in ('active','completed') and not person['steam_id']:
             raise HTTPException(409,'Pass boshlangan akkauntga yangi Steam profil ulab bo‘lmaydi.')
-        owner=c.execute("SELECT id FROM people WHERE steam_id=? AND id<>? AND status IN ('pending','active','completed')",(steam_id,row['person'])).fetchone()
+        owner=c.execute("SELECT id FROM people WHERE steam_id=? AND id<>? AND status IN ('draft','pending','active','completed')",(steam_id,row['person'])).fetchone()
         if owner: raise HTTPException(409,'Bu Steam akkaunti boshqa passga bog‘langan.')
         c.execute('UPDATE steam_connect_tokens SET steam_id=?,openid_nonce=NULL WHERE token_hash=?',(steam_id,row['token_hash']))
     return RedirectResponse('/connect?steam=1',status_code=303)
@@ -402,7 +402,7 @@ async def save_steam_connection(request:Request):
             raise HTTPException(409,'Pass boshlangan; Steam akkauntni keyin ulab bo‘lmaydi. Admin bilan bog‘laning.')
         if person['faceit_steam_id'] and person['faceit_steam_id']!=row['steam_id']:
             raise HTTPException(409,'Steam akkaunti FACEIT profiliga mos emas; boshqa akkauntni ulab bo‘lmaydi.')
-        owner=c.execute("SELECT id FROM people WHERE steam_id=? AND id<>? AND status IN ('pending','active','completed')",(row['steam_id'],person['id'])).fetchone()
+        owner=c.execute("SELECT id FROM people WHERE steam_id=? AND id<>? AND status IN ('draft','pending','active','completed')",(row['steam_id'],person['id'])).fetchone()
         if owner: raise HTTPException(409,'Bu Steam akkaunti boshqa passga bog‘langan.')
         try:
             await get_next_match_code(row['steam_id'],auth,match_code)
@@ -494,10 +494,12 @@ async def approve(pid:int,user=Depends(require_admin)):
             except FaceitError as exc:
                 code=503 if exc.code in ('missing_api_key','api_key_rejected','unavailable','timeout','rate_limited') else 400
                 raise HTTPException(code,str(exc))
-            duplicate=c.execute("SELECT 1 FROM people WHERE id<>? AND faceit_id=? AND status IN ('pending','active','completed')",(pid,verified.player_id)).fetchone()
+            duplicate=c.execute("SELECT 1 FROM people WHERE id<>? AND faceit_id=? AND status IN ('draft','pending','active','completed')",(pid,verified.player_id)).fetchone()
             if duplicate: raise HTTPException(409,'Bu FACEIT akkaunti boshqa passga bog‘langan.')
             c.execute("UPDATE people SET faceit_id=?,faceit_steam_id=?,matches=? WHERE id=?",(verified.player_id,verified.steam_id,verified.verified_matches,pid))
             p=c.execute("SELECT * FROM people WHERE id=?",(pid,)).fetchone()
+        duplicate=c.execute("SELECT 1 FROM people WHERE id<>? AND faceit_id=? AND status IN ('draft','pending','active','completed')",(pid,p['faceit_id'])).fetchone()
+        if duplicate: raise HTTPException(409,'Bu FACEIT akkaunti boshqa passga bog‘langan.')
         if p['faceit_steam_id']!=p['steam_id']: raise HTTPException(400,'FACEIT akkaunti ulangan Steam akkauntiga mos emas; qayta tekshiring.')
         if (p['matches'] or 0)<100: raise HTTPException(400,'FACEIT uchun kamida 100 ta CS2 match API orqali tasdiqlanishi kerak.')
         c.execute("UPDATE people SET status='active',level=1,approved=? WHERE id=?",(stamp(),pid))
