@@ -4,26 +4,26 @@ Telegram bot and administrator web panel for the Zeus Gaming Club 2026–2027 CS
 
 ## Current implementation
 
-The web panel, Telegram registration, secure Steam OpenID connection, FACEIT eligibility check, manual level review, rewards ledger and leaderboard are implemented. The app is **not yet fully automated**: task results still need staff review, iCafe sessions are not checked by API, and rewards are not automatically credited to the iCafe balance.
+The Telegram registration, secure Steam OpenID connection and FACEIT eligibility check are implemented. Registration can auto-activate after the iCafe member, FACEIT account and linked Steam account pass checks, provided the iCafe API follows the contract in [automatic-verification.md](docs/automatic-verification.md). The app is **not yet fully automated**: level checks, iCafe session matching and automatic balance credits are not connected to the bot flow yet.
 
 ## Configure and run
 
-Requirements: Docker Engine with the Docker Compose plugin, a Telegram bot token from BotFather, a FACEIT Data API server-side key, a public HTTPS domain for Steam linking, and a generated Fernet key.
+Requirements: Docker Engine with the Docker Compose plugin, a Telegram bot token from BotFather, a FACEIT Data API server-side key, the iCafe provider API credentials, a public HTTPS domain for Steam linking, and a generated Fernet key.
 
 1. Clone this private repository on the server.
 2. Copy `.env.example` to `.env`.
-3. Set `TELEGRAM_BOT_TOKEN`, a strong unique `ADMIN_PASSWORD`, the public HTTPS origin in `PUBLIC_BASE_URL`, `FACEIT_API_KEY`, and `FERNET_KEY`. Optionally set `ADMIN_CHAT_ID` (a private admin chat or group for notifications). For separate admin logins, set `ADMIN_USERS_JSON` to a JSON map such as `{"owner":"long-password-1","reviewer":"long-password-2"}`; keep all values secret.
+3. Set `TELEGRAM_BOT_TOKEN`, `PUBLIC_BASE_URL`, `FACEIT_API_KEY`, `ICAFE_API_BASE_URL`, `ICAFE_API_KEY`, `ICAFE_CLUB_ID`, and `FERNET_KEY`. Admin credentials are only for the optional monitoring panel; the automated participant flow does not require admin approval. Set `ADMIN_PASSWORD` only if you intend to use that panel. Keep all keys secret.
 4. Start the service: `docker compose up -d --build`.
-5. Open `http://localhost:8000/admin` on the server and sign in with the configured credentials. If accessing remotely, put it behind HTTPS and restrict admin access.
-6. Check `/health`. It reports whether Telegram, admin login, FACEIT API key, Steam encryption and HTTPS link settings are present. It does not disclose key values.
+5. Registration runs without opening the admin panel. The panel is optional for monitoring; if used, keep it behind HTTPS and restrict access.
+6. Check `/health`. `registration_ready` reports whether the Telegram, FACEIT, iCafe, HTTPS and encryption settings are present. `full_automation_ready` remains false until level checks, iCafe session matching and automatic crediting are integrated. The endpoint never returns secret values.
 
 Without a Telegram token, the web panel still runs, but registration and notifications are disabled. Steam linking requires a publicly reachable HTTPS origin matching `PUBLIC_BASE_URL`. The panel port is bound to localhost by default; configure your reverse proxy accordingly.
 
 ## API credentials
 
-- `FACEIT_API_KEY` is the club's server-side FACEIT Data API key. Create it in FACEIT Developer Portal / App Studio, then add it to the server's `.env`. The bot uses it to resolve a participant's FACEIT profile, read CS2 match history, verify at least 100 matches, and compare the profile's linked Steam ID with Steam OpenID. Never put the key in GitHub, Telegram, or participant-facing code.
-- No Steam Web API key is required for this flow. Steam account ownership is checked with Steam OpenID; the participant's Game Authentication Code is encrypted using `FERNET_KEY`.
-- iCafe API credentials are not wired yet. The iCafe provider, API documentation and permissions must be confirmed before there is a meaningful `ICAFE_API_KEY` setting.
+- `FACEIT_API_KEY` is the club's server-side FACEIT Data API key. The bot uses it to resolve a profile, check the 100-match eligibility rule and compare the FACEIT-linked SteamID with Steam OpenID.
+- `ICAFE_API_BASE_URL`, `ICAFE_API_KEY` and `ICAFE_CLUB_ID` are for the provider API contract in [automatic-verification.md](docs/automatic-verification.md). The current bot flow uses the API to confirm the member at registration. Session matching and credit operations still need integration into level verification.
+- No Steam Web API key is required for the existing linking flow. Steam ownership is checked with OpenID; the participant's Game Authentication Code is encrypted using `FERNET_KEY`.
 
 Do not commit `.env`, tokens, passwords, database files, participant evidence or real API keys. Back up the Fernet key securely; losing it means previously saved Steam codes cannot be decrypted.
 
@@ -32,10 +32,9 @@ Do not commit `.env`, tokens, passwords, database files, participant evidence or
 - Send `/start` in Telegram; share your own phone number, enter your iCafe login and provide your FACEIT profile URL.
 - The server checks the FACEIT profile and its CS2 match history through the FACEIT API. A participant cannot enter or change the match count manually.
 - Open the short-lived HTTPS Steam connection link, sign in through Steam OpenID, then enter the Game Authentication Code and latest `CSGO-` match-sharing code on that page. Never send either code in Telegram.
-- Registration is sent to an admin for approval. The Steam account's SteamID must match the Steam account linked to the verified FACEIT profile.
-- Use `/task` to see the current level, `/submit` to send its proof, `/status` to see progress and `/leaderboard` for standings.
-- Proof may be an image, document, video or URL. FACEIT room IDs are recorded so a match cannot be reused for another level.
-- Once the pass is active, Steam and FACEIT bindings cannot be removed or switched. Admin decisions notify the participant.
+- After the iCafe member, FACEIT profile and Steam account checks pass, the bot activates the registration without an admin approval. SteamID must match the Steam account linked to the verified FACEIT profile.
+- Use `/task` to see the current level, `/submit` to send proof, `/status` to see progress and `/leaderboard` for standings.
+- Steam and FACEIT bindings cannot be removed or switched once linked. Level proof is still manually reviewed in this version.
 
 ## Admin panel and rewards
 
@@ -54,3 +53,4 @@ The rules PDF lists 10,000 UZS per level in levels 2–15 plus a 100,000 UZS mil
 ## Security
 
 Use unique admin passwords, restrict panel network access and serve it behind TLS. Bot token, API key and database stay server-side. Steam Game Authentication Codes are encrypted with `FERNET_KEY` and excluded from admin API responses. Steam is verified with OpenID; one-time setup links expire after 20 minutes. Once linked, SteamID and FACEIT profile are locked to that participant's pass and cannot be detached or switched. `/connectsteam` can refresh the match-history code only after confirming the same Steam account. Progress stays on the original Telegram participant record. Evidence retrieval is admin-authenticated.
+
