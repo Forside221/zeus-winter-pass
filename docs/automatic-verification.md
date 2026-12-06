@@ -11,9 +11,9 @@ Collect only:
 - CS2 Game Authentication Code and the latest known `CSGO-...` match-sharing code, entered through a private HTTPS connection page
 - phone number if required by the published pass rules
 
-Never ask for a Steam password, Steam Guard code, iCafe password, or Steam Web API key from participants. The Steam match-history code is a sensitive read credential: encrypt it at rest, restrict access, allow replacement/revocation, and never echo it into logs or admin views.
+Never ask for a Steam password, Steam Guard code, iCafe password, or Steam Web API key from participants. The Steam match-history code is a sensitive read credential: encrypt it at rest, restrict access, allow code rotation only for the same verified SteamID, and never echo it into logs or admin views. Once a participant is linked, keep the SteamID and FACEIT profile bound to that pass; do not expose a participant unlink or account-switch action.
 
-Before activation, verify that the iCafe login resolves to a member in the club's iCafe system; bind the Steam account to the FACEIT account and check eligibility (including minimum FACEIT match count). Do not begin level progression until these checks pass.
+Before activation, verify that the iCafe login resolves to a member in the club's iCafe system and check eligibility (including minimum FACEIT match count). After activation, the pass record must remain bound to the original Telegram participant, SteamID and FACEIT identity. Do not begin level progression until these checks pass.
 
 ## Level check button
 
