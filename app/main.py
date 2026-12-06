@@ -135,6 +135,8 @@ async def update(u):
                 reply_markup={'keyboard':[[{'text':'📱 Telefon raqamimni yuborish','request_contact':True}]],'resize_keyboard':True,'one_time_keyboard':True})
             return
         p=c.execute('SELECT * FROM people WHERE tg=?',(tg,)).fetchone()
+        if cmd=='/disconnectsteam':
+            await message(chat,'Passga bog‘langan Steam va FACEIT akkauntlarini uzib yoki almashtirib bo‘lmaydi. Steam kodini yangilash uchun /connectsteam yuboring; faqat shu Steam akkaunti qabul qilinadi.'); return
         if cmd=='/connectsteam':
             allowed=(p['status']=='draft' and p['step']=='steam_auth') or p['status']=='pending' or (p['status'] in ('active','completed') and bool(p['steam_id']))
             if not allowed:
@@ -201,7 +203,7 @@ async def update(u):
             rows=c.execute("SELECT name,MIN(45,level-1) done FROM people WHERE status IN ('active','completed') ORDER BY done DESC,COALESCE((SELECT at FROM progress WHERE person=people.id AND level=MIN(45,people.level-1)),approved),id LIMIT 20").fetchall()
             await message(chat,'🏆 Leaderboard\n'+('\n'.join(str(i)+'. '+r['name']+' — '+str(r['done'])+'/45' for i,r in enumerate(rows,1)) if rows else 'Hali ishtirokchi yo‘q.')); return
         if p['status']!='active' or not p['waiting']:
-            await message(chat,'Buyruqlar: /task, /submit, /status, /leaderboard'); return
+            await message(chat,'Buyruqlar: /task, /submit, /status, /leaderboard, /connectsteam'); return
         fid=None; filename=None; kind='text'
         if m.get('photo'): kind='photo'; fid=m['photo'][-1]['file_id']
         elif m.get('document'): kind='document'; fid=m['document']['file_id']; filename=m['document'].get('file_name')
