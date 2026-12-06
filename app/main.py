@@ -81,6 +81,29 @@ def valid_url(s,host):
 def matches_in(s):
     return list(dict.fromkeys(re.findall(r'(?:www\.)?faceit\.com/[^\s]*/room/([a-zA-Z0-9-]+)',s or '',re.I)))
 
+def secure_base_url():
+    p=urlparse(PUBLIC_BASE_URL)
+    if p.scheme!='https' or not p.netloc or p.path not in ('','/'):
+        raise HTTPException(503,'Xavfsiz ulanish sahifasi uchun HTTPS PUBLIC_BASE_URL sozlanmagan.')
+    return PUBLIC_BASE_URL
+
+def issue_connect_token(c,pid):
+    raw=secrets.token_urlsafe(32)
+    now=datetime.now(timezone.utc)
+    c.execute('DELETE FROM steam_connect_tokens WHERE expires<=?',(now.isoformat(),))
+    c.execute('INSERT INTO steam_connect_tokens(token_hash,person,created,expires) VALUES(?,?,?,?)',
+      (hashlib.sha256(raw.encode()).hexdigest(),pid,now.isoformat(),(now+timedelta(minutes=20)).isoformat()))
+    return raw
+
+def find_connect_token(c,raw):
+    if not raw:return None
+    row=c.execute('SELECT * FROM steam_connect_tokens WHERE token_hash=?',(hashlib.sha256(raw.encode()).hexdigest(),)).fetchone()
+    if not row or row['used_at'] or row['expires']<=stamp():return None
+    return row
+
+def connect_row_from_cookie(request,c):
+    return find_connect_token(c,request.cookies.get('zeus_connect',''))
+
 async def update(u):
     m=u.get('message')
     if not m: return
@@ -89,7 +112,7 @@ async def update(u):
     with connect() as c:
         p=c.execute('SELECT * FROM people WHERE tg=?',(tg,)).fetchone()
         if cmd=='/register' and p and p['status']=='rejected':
-            c.execute("UPDATE people SET status='draft',step='phone',phone=NULL,steam=NULL,faceit=NULL,matches=0 WHERE id=?",(p['id'],))
+            c.execute("UPDATE people SET status='draft',step='phone',phone=NULL,icafe_login=NULL,steam=NULL,steam_id=NULL,steam_auth_encrypted=NULL,match_cursor=NULL,faceit=NULL,matches=0 WHERE id=?",(p['id'],))
             await message(chat,'Qayta ro‘yxatdan o‘tish. Telefon raqamingizni yuboring.',reply_markup={'keyboard':[[{'text':'📱 Telefon raqamimni yuborish','request_contact':True}]],'resize_keyboard':True,'one_time_keyboard':True})
             return
         if cmd in ('/start','/register') or not p:
@@ -109,12 +132,12 @@ async def update(u):
                 contact=m.get('contact',{})
                 if not contact.get('phone_number') or contact.get('user_id')!=tg:
                     await message(chat,'O‘zingizning raqamingizni telefon tugmasi orqali yuboring.'); return
-                c.execute("UPDATE people SET phone=?,step='steam' WHERE id=?",(contact['phone_number'],p['id']))
-                await message(chat,'Steam profil havolasini yuboring.',reply_markup={'remove_keyboard':True})
-            elif step=='steam':
-                if not valid_url(text,'steamcommunity.com'):
-                    await message(chat,'Steam profil havolasi noto‘g‘ri.'); return
-                c.execute("UPDATE people SET steam=?,step='faceit' WHERE id=?",(text,p['id']))
+                c.execute("UPDATE people SET phone=?,step='icafe' WHERE id=?",(contact['phone_number'],p['id']))
+                await message(chat,'iCafe akkauntingizdagi loginni yuboring.',reply_markup={'remove_keyboard':True})
+            elif step=='icafe':
+                if not re.fullmatch(r'[A-Za-z0-9_.@-]{2,64}',text):
+                    await message(chat,'iCafe login noto‘g‘ri ko‘rinishda. Loginni qayta yuboring.'); return
+                c.execute("UPDATE people SET icafe_login=?,step='faceit' WHERE id=?",(text,p['id']))
                 await message(chat,'FACEIT profil havolasini yuboring.')
             elif step=='faceit':
                 if not valid_url(text,'faceit.com'):
@@ -126,9 +149,14 @@ async def update(u):
                 except ValueError: await message(chat,'O‘yinlar sonini raqam bilan yuboring.'); return
                 if n<100:
                     await message(chat,'Nizom talabi: kamida 100 ta FACEIT o‘yini.'); return
-                c.execute("UPDATE people SET matches=?,status='pending',step=NULL WHERE id=?",(n,p['id']))
-                await message(chat,'Arizangiz adminga yuborildi. Tasdiq xabari shu botga keladi.')
-                await message(ADMIN_CHAT,'Yangi ro‘yxatdan o‘tish arizasi: '+p['name']+' · paneldan ko‘ring.')
+                try: base=secure_base_url()
+                except HTTPException:
+                    await message(chat,'Xavfsiz Steam ulanish sahifasi hali sozlanmagan. Keyinroq /connectsteam yuboring.')
+                    return
+                c.execute("UPDATE people SET matches=?,step='steam_auth' WHERE id=?",(n,p['id']))
+                link=base+'/connect#'+issue_connect_token(c,p['id'])
+                await message(chat,'Steam akkauntingizni tekshirish uchun xavfsiz ulanish sahifasini oching. Steam parolingizni kiritmang. Sahifaga Game Authentication Code va eng so‘nggi CSGO- match tokenini kiriting:')
+                await message(chat,link)
             return
         if cmd in ('/task','/level'):
             if p['status']!='active': await message(chat,'Arizangiz hali tasdiqlanmagan.'); return
