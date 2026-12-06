@@ -118,11 +118,14 @@ async def update(u):
             return
         if cmd in ('/start','/register') or not p:
             if p and p['status']!='draft':
-                await message(chat,'Siz ro‘yxatdan o‘tgansiz. Buyruqlar: /task, /submit, /status, /leaderboard.')
+                await message(chat,'Siz ro‘yxatdan o‘tgansiz. Buyruqlar: /task, /submit, /status, /leaderboard, /connectsteam, /disconnectsteam.')
                 return
-            c.execute("""INSERT INTO people(tg,name,status,step,joined) VALUES(?,?,'draft','phone',?)
-                      ON CONFLICT(tg) DO UPDATE SET name=excluded.name,step=CASE WHEN people.status='draft' THEN 'phone' ELSE people.step END""",
-                      (tg,user.get('first_name','Gamer'),stamp()))
+            if p and p['status']=='draft':
+                prompts={'icafe':'iCafe loginini yuboring.','faceit':'FACEIT profil havolasini yuboring.','matches':'FACEIT o‘yinlari sonini yuboring (kamida 100).','steam_auth':'Steam ulashni davom ettirish uchun /connectsteam yuboring.'}
+                prompt=prompts.get(p['step'],'Ro‘yxatdan o‘tish davom etmoqda. Oxirgi so‘ralgan ma’lumotni yuboring.')
+                await message(chat,prompt,reply_markup=({'keyboard':[[{'text':'📱 Telefon raqamimni yuborish','request_contact':True}]],'resize_keyboard':True,'one_time_keyboard':True} if p['step']=='phone' else {'remove_keyboard':True}))
+                return
+            c.execute("INSERT INTO people(tg,name,status,step,joined) VALUES(?,?,'draft','phone',?)",(tg,user.get('first_name','Gamer'),stamp()))
             await message(chat,'Winter Pass ro‘yxatdan o‘tish. Telefonni quyidagi tugma orqali yuboring.',
                 reply_markup={'keyboard':[[{'text':'📱 Telefon raqamimni yuborish','request_contact':True}]],'resize_keyboard':True,'one_time_keyboard':True})
             return
@@ -433,6 +436,8 @@ async def approve(pid:int,user=Depends(require_admin)):
     with connect() as c:
         p=c.execute("SELECT * FROM people WHERE id=? AND status='pending'",(pid,)).fetchone()
         if not p: raise HTTPException(404,'Ariza topilmadi')
+        if not p['icafe_login']: raise HTTPException(400,'iCafe login ro‘yxatdan o‘tmagan.')
+        if not p['steam_id'] or not p['steam_auth_encrypted']: raise HTTPException(400,'Steam OpenID va match-history ulanishini avval yakunlang.')
         if (p['matches'] or 0)<100: raise HTTPException(400,'FACEIT uchun 100 o‘yin talabi bajarilmagan')
         c.execute("UPDATE people SET status='active',level=1,approved=? WHERE id=?",(stamp(),pid))
         log(c,user,'registration_approved',pid,details={'faceit':p['faceit']})
