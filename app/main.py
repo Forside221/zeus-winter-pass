@@ -426,13 +426,26 @@ async def save_steam_connection(request:Request):
 def panel(user=Depends(require_admin)): return HTMLResponse(PAGE)
 @app.get('/health')
 def health():
+    try:
+        secure_base_url(); secure_url=True
+    except HTTPException:
+        secure_url=False
+    try:
+        encrypt_auth_code('0000-0000-0000'); encryption_ready=True
+    except SecretConfigurationError:
+        encryption_ready=False
+    admin_ready=bool(ADMIN_PASSWORD or ADMIN_USERS)
+    faceit_ready=bool(FACEIT_API_KEY)
+    registration_ready=bool(TOKEN and admin_ready and faceit_ready and encryption_ready and secure_url)
     return {
         'ok':True,
+        'registration_ready':registration_ready,
         'telegram_configured':bool(TOKEN),
-        'admin_configured':bool(ADMIN_PASSWORD or ADMIN_USERS),
-        'faceit_api_configured':bool(FACEIT_API_KEY),
-        'steam_encryption_configured':bool(os.getenv('FERNET_KEY','').strip()),
-        'steam_connection_url_configured':PUBLIC_BASE_URL.startswith('https://'),
+        'admin_configured':admin_ready,
+        'faceit_api_configured':faceit_ready,
+        'steam_encryption_configured':encryption_ready,
+        'steam_connection_url_configured':secure_url,
+        'level_automatic_verification':False,
         'icafe_automatic_verification':False,
         'icafe_automatic_credit':False
     }
