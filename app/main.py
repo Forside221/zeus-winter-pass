@@ -271,6 +271,124 @@ async def initialize():
 @app.on_event('shutdown')
 async def close():
     if poller: poller.cancel()
+CONNECT_PAGE="""<!doctype html><html lang="uz"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Steam ulanishi · Zeus Winter Pass</title><style>body{font:16px system-ui;background:#10141c;color:#edf1f7;max-width:620px;margin:40px auto;padding:0 18px}main{background:#1a2230;border:1px solid #30394a;border-radius:14px;padding:22px}h1{color:#e8b64c}button{background:#d6a840;color:#111;border:0;border-radius:8px;padding:12px 16px;font-weight:700;cursor:pointer}input{box-sizing:border-box;width:100%;margin:8px 0 16px;padding:12px;border-radius:8px;border:1px solid #536177;background:#111722;color:white}small{color:#b9c3d1}.hidden{display:none}.error{color:#ff9e9e}</style><main><h1>⚡ Steam ulanishi</h1><p id="status">Xavfsiz ulanish tekshirilmoqda…</p><section id="steam" class="hidden"><p>Steam akkauntingiz egasi ekaningizni tasdiqlash uchun Steam’ga kiring. Biz Steam parolingizni ko‘rmaymiz.</p><a href="/connect/steam-login"><button>Steam orqali tasdiqlash</button></a></section><form id="codes" class="hidden"><label>Game Authentication Code</label><input name="auth_code" autocomplete="off" required placeholder="XXXX-XXXX-XXXX"><small>Bu kod match tarixini o‘qishga ruxsat beradi. Uni bot chatiga yubormang.</small><p><label>Eng so‘nggi match-sharing kodi</label><input name="match_code" autocomplete="off" required placeholder="CSGO-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"><small>Steam’dagi “Your most recently completed match token” maydonidan oling.</small></p><button type="submit">Xavfsiz saqlash va tekshirish</button></form></main><script>const statusEl=document.getElementById('status');async function refresh(){try{const r=await fetch('/api/connect/status',{credentials:'same-origin'});if(!r.ok)throw Error('Havola yaroqsiz yoki muddati tugagan. Botda /connectsteam yuborib yangisini oling.');const j=await r.json();document.getElementById('steam').classList.toggle('hidden',j.steam_verified);document.getElementById('codes').classList.toggle('hidden',!j.steam_verified);statusEl.textContent=j.steam_verified?'Steam akkauntingiz tasdiqlandi. Endi ikkala kodni kiriting.':'Avval Steam akkauntingizni tasdiqlang.'}catch(e){statusEl.textContent=e.message;statusEl.className='error'}}async function start(){let token=location.hash.slice(1);if(token){history.replaceState(null,'',location.pathname);try{const r=await fetch('/api/connect/session',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});token='';if(!r.ok)throw Error('Havola yaroqsiz yoki muddati tugagan.')}catch(e){statusEl.textContent=e.message;statusEl.className='error';return}}await refresh()}document.getElementById('codes').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.target);statusEl.textContent='Tekshirilmoqda…';try{const r=await fetch('/api/connect/steam',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({auth_code:f.get('auth_code'),match_code:f.get('match_code')})});const j=await r.json();if(!r.ok)throw Error(j.detail||'Ulanishda xatolik');document.getElementById('codes').classList.add('hidden');document.getElementById('steam').classList.add('hidden');statusEl.textContent='Steam match-history ulanishi saqlandi. Botga qayting.'}catch(err){statusEl.textContent=err.message;statusEl.className='error'}});start();</script></html>"""
+
+@app.get('/connect',response_class=HTMLResponse)
+def connect_page():
+    response=HTMLResponse(CONNECT_PAGE)
+    response.headers['Cache-Control']='no-store'
+    response.headers['Referrer-Policy']='no-referrer'
+    response.headers['X-Content-Type-Options']='nosniff'
+    response.headers['Content-Security-Policy']="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    return response
+
+def require_connect_origin(request):
+    origin=request.headers.get('origin','').rstrip('/')
+    if origin!=secure_base_url():
+        raise HTTPException(403,'So‘rov manbasi rad etildi.')
+
+@app.post('/api/connect/session')
+async def connect_session(request:Request):
+    require_connect_origin(request)
+    try: data=await request.json(); raw=str(data.get('token',''))
+    except Exception: raise HTTPException(400,'Ulanish havolasi noto‘g‘ri.')
+    with connect() as c:
+        row=find_connect_token(c,raw)
+        if not row: raise HTTPException(410,'Ulanish havolasi yaroqsiz yoki muddati tugagan.')
+    response=Response(content='{"ok":true}',media_type='application/json')
+    response.set_cookie('zeus_connect',raw,max_age=1200,httponly=True,secure=True,samesite='lax',path='/')
+    response.headers['Cache-Control']='no-store'
+    return response
+
+@app.get('/api/connect/status')
+def connect_status(request:Request):
+    with connect() as c:
+        row=connect_row_from_cookie(request,c)
+        if not row: raise HTTPException(401,'Ulanish havolasi yaroqsiz yoki muddati tugagan.')
+        return {'valid':True,'steam_verified':bool(row['steam_id'])}
+
+@app.get('/connect/steam-login')
+def steam_login(request:Request):
+    with connect() as c:
+        row=connect_row_from_cookie(request,c)
+        if not row: raise HTTPException(401,'Ulanish havolasi yaroqsiz yoki muddati tugagan.')
+        nonce=secrets.token_urlsafe(24)
+        c.execute('UPDATE steam_connect_tokens SET openid_nonce=? WHERE token_hash=?',(nonce,row['token_hash']))
+    base=secure_base_url()
+    return_to=base+'/connect/steam-callback?nonce='+nonce
+    params={'openid.ns':'http://specs.openid.net/auth/2.0','openid.mode':'checkid_setup',
+      'openid.return_to':return_to,'openid.realm':base+'/',
+      'openid.identity':'http://specs.openid.net/auth/2.0/identifier_select',
+      'openid.claimed_id':'http://specs.openid.net/auth/2.0/identifier_select'}
+    return RedirectResponse('https://steamcommunity.com/openid/login?'+urlencode(params),status_code=303)
+
+@app.get('/connect/steam-callback')
+async def steam_callback(request:Request,nonce:str=''):
+    with connect() as c:
+        row=connect_row_from_cookie(request,c)
+        if not row or not nonce or not secrets.compare_digest(row['openid_nonce'] or '',nonce):
+            raise HTTPException(400,'Steam tasdiqlash muddati o‘tgan. Botdan yangi havola oling.')
+    fields={k:v for k,v in request.query_params.items() if k.startswith('openid.')}
+    claimed=fields.get('openid.claimed_id','')
+    identity=fields.get('openid.identity','')
+    match=re.fullmatch(r'https://steamcommunity\.com/openid/id/(7656119[0-9]{10})',claimed)
+    expected_return=secure_base_url()+'/connect/steam-callback?nonce='+nonce
+    if (fields.get('openid.op_endpoint')!='https://steamcommunity.com/openid/login'
+        or fields.get('openid.return_to')!=expected_return
+        or fields.get('openid.mode')!='id_res'
+        or not match or identity!=claimed):
+        raise HTTPException(400,'Steam tasdiqlash javobi tekshiruvdan o‘tmadi.')
+    steam_id=match.group(1)
+    verify=dict(fields); verify['openid.mode']='check_authentication'
+    try:
+        async with httpx.AsyncClient(timeout=15) as x:
+            response=await x.post('https://steamcommunity.com/openid/login',data=verify)
+        valid=response.status_code==200 and re.search(r'(?m)^is_valid:true\s*$',response.text) is not None
+    except httpx.HTTPError:
+        valid=False
+    if not valid: raise HTTPException(400,'Steam akkauntini tasdiqlab bo‘lmadi. Qayta urinib ko‘ring.')
+    with connect() as c:
+        row=connect_row_from_cookie(request,c)
+        if not row or not secrets.compare_digest(row['openid_nonce'] or '',nonce):
+            raise HTTPException(410,'Ulanish havolasi yaroqsiz yoki muddati tugagan.')
+        c.execute('UPDATE steam_connect_tokens SET steam_id=?,openid_nonce=NULL WHERE token_hash=?',(steam_id,row['token_hash']))
+    return RedirectResponse('/connect?steam=1',status_code=303)
+
+@app.post('/api/connect/steam')
+async def save_steam_connection(request:Request):
+    require_connect_origin(request)
+    try: data=await request.json()
+    except Exception: raise HTTPException(400,'Kiritilgan ma’lumot noto‘g‘ri.')
+    try:
+        auth=normalize_auth_code(str(data.get('auth_code','')))
+        match_code=normalize_match_code(str(data.get('match_code','')))
+        encrypted=encrypt_auth_code(auth)
+    except ValueError as exc:
+        raise HTTPException(400,str(exc))
+    except SecretConfigurationError:
+        raise HTTPException(503,'Serverda maxfiy kodni shifrlash sozlanmagan.')
+    with connect() as c:
+        row=connect_row_from_cookie(request,c)
+        if not row: raise HTTPException(410,'Ulanish havolasi yaroqsiz yoki muddati tugagan.')
+        if not row['steam_id']: raise HTTPException(400,'Avval Steam akkauntingizni tasdiqlang.')
+        person=c.execute('SELECT * FROM people WHERE id=?',(row['person'],)).fetchone()
+        if not person: raise HTTPException(404,'Ishtirokchi topilmadi.')
+        try:
+            await get_next_match_code(row['steam_id'],auth,match_code)
+        except SteamHistoryError as exc:
+            raise HTTPException(400,str(exc))
+        c.execute("""UPDATE people SET steam=?,steam_id=?,steam_auth_encrypted=?,match_cursor=?,
+          status=CASE WHEN step='steam_auth' THEN 'pending' ELSE status END,
+          step=CASE WHEN step='steam_auth' THEN NULL ELSE step END WHERE id=?""",
+          ('https://steamcommunity.com/profiles/'+row['steam_id'],row['steam_id'],encrypted,match_code,person['id']))
+        c.execute('UPDATE steam_connect_tokens SET used_at=? WHERE token_hash=?',(stamp(),row['token_hash']))
+        tg=person['tg']; was_registration=person['step']=='steam_auth'
+    await message(tg,'Steam match-history ulanishi muvaffaqiyatli saqlandi.'+(' Arizangiz adminga yuborildi.' if was_registration else ''))
+    response=Response(content='{"ok":true}',media_type='application/json')
+    response.delete_cookie('zeus_connect',path='/')
+    response.headers['Cache-Control']='no-store'
+    return response
+
 @app.get('/admin',response_class=HTMLResponse)
 def panel(user=Depends(require_admin)): return HTMLResponse(PAGE)
 @app.get('/health')
