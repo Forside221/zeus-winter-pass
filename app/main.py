@@ -163,7 +163,11 @@ async def update(u):
             elif step=='faceit':
                 if not valid_url(text,'faceit.com'):
                     await message(chat,'FACEIT profil havolasi noto‘g‘ri.'); return
-                c.execute("UPDATE people SET faceit=?,step='matches' WHERE id=?",(text,p['id']))
+                candidate=canonical_profile(text)
+                others=c.execute("SELECT id,faceit FROM people WHERE id<>? AND faceit IS NOT NULL AND status IN ('pending','active','completed')",(p['id'],)).fetchall()
+                if any(canonical_profile(r['faceit'])==candidate for r in others):
+                    await message(chat,'Bu FACEIT akkaunti boshqa ishtirokchiga bog‘langan. Admin bilan bog‘laning.'); return
+                c.execute("UPDATE people SET faceit=?,step='matches' WHERE id=?",(text.strip().rstrip('/'),p['id']))
                 await message(chat,'FACEIT akkauntingizdagi o‘yinlar sonini kiriting (kamida 100).')
             elif step=='matches':
                 try: n=int(text)
@@ -382,11 +386,18 @@ async def save_steam_connection(request:Request):
         if not row['steam_id']: raise HTTPException(400,'Avval Steam akkauntingizni tasdiqlang.')
         person=c.execute('SELECT * FROM people WHERE id=?',(row['person'],)).fetchone()
         if not person: raise HTTPException(404,'Ishtirokchi topilmadi.')
+        if person['steam_id'] and person['steam_id']!=row['steam_id']:
+            raise HTTPException(409,'Passga ulangan Steam akkauntni almashtirib bo‘lmaydi.')
+        if person['status'] in ('active','completed') and not person['steam_id']:
+            raise HTTPException(409,'Pass boshlangan; Steam akkauntni keyin ulab bo‘lmaydi. Admin bilan bog‘laning.')
+        owner=c.execute("SELECT id FROM people WHERE steam_id=? AND id<>? AND status IN ('pending','active','completed')",(row['steam_id'],person['id'])).fetchone()
+        if owner: raise HTTPException(409,'Bu Steam akkaunti boshqa passga bog‘langan.')
         try:
             await get_next_match_code(row['steam_id'],auth,match_code)
         except SteamHistoryError as exc:
             raise HTTPException(400,str(exc))
-        c.execute("""UPDATE people SET steam=?,steam_id=?,steam_auth_encrypted=?,match_cursor=?,
+        c.execute("""UPDATE people SET steam=?,steam_id=?,steam_auth_encrypted=?,
+          match_cursor=CASE WHEN steam_id IS NULL THEN ? ELSE match_cursor END,
           status=CASE WHEN step='steam_auth' THEN 'pending' ELSE status END,
           step=CASE WHEN step='steam_auth' THEN NULL ELSE step END WHERE id=?""",
           ('https://steamcommunity.com/profiles/'+row['steam_id'],row['steam_id'],encrypted,match_code,person['id']))
