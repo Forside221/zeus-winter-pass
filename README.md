@@ -8,9 +8,9 @@ The Telegram registration, secure Steam OpenID connection and FACEIT eligibility
 
 ## Deploy on Render
 
-The repository includes `render.yaml` for a Render Blueprint deployment. It configures one paid web service in Frankfurt, binds the SQLite database to a persistent disk at `/data`, and uses Render's HTTPS URL for Steam OpenID. Connect Render to the private GitHub repository and create a Blueprint from this file. Enter the Telegram bot token and a generated Fernet key when prompted; add `FACEIT_API_KEY` and the three `ICAFE_API_*` values in the service Environment settings when available. The app can start without the latter values, but registration will stop at iCafe until its API is provided.
+The repository includes two Render Blueprint files. `render.yaml` configures the paid production service in Frankfurt with a persistent disk at `/data`; `render-free.yaml` is for a no-cost trial without persistent storage. Choose the corresponding Blueprint file when creating the Render Blueprint. Both use Render's HTTPS URL for Steam OpenID. Connect Render to the private GitHub repository. Enter the Telegram bot token and a generated Fernet key when prompted; add `FACEIT_API_KEY` and the three `ICAFE_API_*` values in the service Environment settings when available. The app can start without the latter values, but registration will stop at iCafe until its API is provided.
 
-Use a paid compute plan with the attached disk for an always-on service. Render's Free web services sleep after 15 minutes without inbound requests, and their local file system is ephemeral. UptimeRobot's five-minute checks may keep the service receiving traffic, but that does not make the free service or its SQLite data reliable for production. The attached persistent disk is available on paid services.
+For the free trial, UptimeRobot's five-minute HTTP check may delay Render's idle sleep, but it cannot guarantee uninterrupted uptime or preserve SQLite data. Render's Free web services sleep after 15 minutes without inbound requests, and their local file system is ephemeral. Use the paid compute plan and attached disk in `render.yaml` before storing real participant records.
 
 ## Configure and run
 
