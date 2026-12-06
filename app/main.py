@@ -1,11 +1,13 @@
-import asyncio, json, os, re, secrets, sqlite3
+import asyncio, hashlib, json, os, re, secrets, sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 import httpx
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from app.cs2_history import get_next_match_code, SteamHistoryError
+from app.steam_secrets import encrypt_auth_code, normalize_auth_code, normalize_match_code, SecretConfigurationError
 
 BASE=Path(__file__).parent
 TASKS=json.loads((BASE/'tasks.json').read_text(encoding='utf-8'))
@@ -15,6 +17,7 @@ ADMIN_USER=os.getenv('ADMIN_USER','admin')
 ADMIN_PASSWORD=os.getenv('ADMIN_PASSWORD','')
 ADMIN_USERS=json.loads(os.getenv('ADMIN_USERS_JSON','{}'))
 DB=os.getenv('DB_PATH','/data/winterpass.db')
+PUBLIC_BASE_URL=os.getenv('PUBLIC_BASE_URL','').strip().rstrip('/')
 Path(DB).parent.mkdir(parents=True,exist_ok=True)
 app=FastAPI(title='Zeus Winter Pass')
 basic=HTTPBasic()
@@ -28,7 +31,8 @@ def setup():
     with connect() as c:
         c.executescript("""
         CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY, tg INTEGER UNIQUE NOT NULL, name TEXT NOT NULL,
-          phone TEXT, steam TEXT, faceit TEXT, matches INTEGER DEFAULT 0, status TEXT DEFAULT 'draft',
+          phone TEXT, icafe_login TEXT, steam TEXT, steam_id TEXT, steam_auth_encrypted TEXT, match_cursor TEXT,
+          faceit TEXT, matches INTEGER DEFAULT 0, status TEXT DEFAULT 'draft',
           step TEXT, waiting INTEGER DEFAULT 0, level INTEGER DEFAULT 1, joined TEXT, approved TEXT, finished TEXT);
         CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES people(id),
           level INTEGER NOT NULL, status TEXT DEFAULT 'pending', kind TEXT, file_id TEXT, filename TEXT,
@@ -39,11 +43,16 @@ def setup():
         CREATE TABLE IF NOT EXISTS used(person INTEGER NOT NULL REFERENCES people(id), match TEXT NOT NULL,
           submission INTEGER NOT NULL REFERENCES submissions(id), PRIMARY KEY(person,match));
         CREATE TABLE IF NOT EXISTS bot_state(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS steam_connect_tokens(token_hash TEXT PRIMARY KEY, person INTEGER NOT NULL REFERENCES people(id),
+          created TEXT NOT NULL, expires TEXT NOT NULL, used_at TEXT, steam_id TEXT, openid_nonce TEXT);
         CREATE TABLE IF NOT EXISTS progress(person INTEGER NOT NULL REFERENCES people(id), level INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY(person,level));
         CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, admin TEXT, action TEXT, person INTEGER,
           submission INTEGER, reward INTEGER, details TEXT, at TEXT);
         CREATE INDEX IF NOT EXISTS submission_queue ON submissions(status,sent);
         """)
+        columns={r['name'] for r in c.execute('PRAGMA table_info(people)')}
+        for name,kind in [('icafe_login','TEXT'),('steam_id','TEXT'),('steam_auth_encrypted','TEXT'),('match_cursor','TEXT')]:
+            if name not in columns: c.execute('ALTER TABLE people ADD COLUMN '+name+' '+kind)
 def require_admin(u:HTTPBasicCredentials=Depends(basic)):
     valid = False
     if ADMIN_USERS:
