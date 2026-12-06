@@ -53,6 +53,7 @@ def setup():
         columns={r['name'] for r in c.execute('PRAGMA table_info(people)')}
         for name,kind in [('icafe_login','TEXT'),('steam_id','TEXT'),('steam_auth_encrypted','TEXT'),('match_cursor','TEXT')]:
             if name not in columns: c.execute('ALTER TABLE people ADD COLUMN '+name+' '+kind)
+        c.execute("UPDATE people SET step='icafe' WHERE status='draft' AND icafe_login IS NULL AND step IN ('steam','faceit','matches')")
 def require_admin(u:HTTPBasicCredentials=Depends(basic)):
     valid = False
     if ADMIN_USERS:
@@ -83,7 +84,7 @@ def matches_in(s):
 
 def secure_base_url():
     p=urlparse(PUBLIC_BASE_URL)
-    if p.scheme!='https' or not p.netloc or p.path not in ('','/'):
+    if p.scheme!='https' or not p.netloc or p.path not in ('','/') or p.query or p.fragment:
         raise HTTPException(503,'Xavfsiz ulanish sahifasi uchun HTTPS PUBLIC_BASE_URL sozlanmagan.')
     return PUBLIC_BASE_URL
 
@@ -279,7 +280,7 @@ def connect_page():
     response.headers['Cache-Control']='no-store'
     response.headers['Referrer-Policy']='no-referrer'
     response.headers['X-Content-Type-Options']='nosniff'
-    response.headers['Content-Security-Policy']="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    response.headers['Content-Security-Policy']="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
     return response
 
 def require_connect_origin(request):
@@ -386,8 +387,9 @@ async def save_steam_connection(request:Request):
         c.execute('UPDATE steam_connect_tokens SET used_at=? WHERE token_hash=?',(stamp(),row['token_hash']))
         tg=person['tg']; was_registration=person['step']=='steam_auth'
     await message(tg,'Steam match-history ulanishi muvaffaqiyatli saqlandi.'+(' Arizangiz adminga yuborildi.' if was_registration else ''))
+    if was_registration: await message(ADMIN_CHAT,'Yangi ro‘yxatdan o‘tish arizasi: Steam OpenID va match-history ulanishi tasdiqlandi. Paneldan tekshiring.')
     response=Response(content='{"ok":true}',media_type='application/json')
-    response.delete_cookie('zeus_connect',path='/')
+    response.delete_cookie('zeus_connect',path='/',secure=True,httponly=True,samesite='lax')
     response.headers['Cache-Control']='no-store'
     return response
 
