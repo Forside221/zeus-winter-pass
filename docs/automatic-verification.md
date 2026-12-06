@@ -6,18 +6,17 @@ Yangilangan: 2026-12-06
 
 Ishtirokchi ro‘yxatdan o‘tadi; bot akkauntlarni tekshiradi, joriy level shartini o‘zi tekshiradi, bajarilsa keyingi levelni ochadi va bonusni iCafe balansiga o‘zi yozadi. Admin tasdig‘i oddiy oqimda bo‘lmaydi.
 
-## GitHub’dagi hozirgi kod auditi
+## GitHub’dagi hozirgi kod holati
 
-Hozirgi versiya bu maqsadga hali tayyor emas:
+Ro‘yxatdan o‘tish oqimi avtomatlashgan: bot iCafe API orqali a’zoni topadi, FACEIT profilini va kamida 100 ta match shartini tekshiradi, Steam OpenID orqali foydalanuvchini tasdiqlaydi. SteamID FACEIT profilidagi Steam akkauntiga mos bo‘lsa, bot passni faollashtiradi. Bu faqat iCafe provayderi quyida taklif qilingan API shartnomasini taqdim etib, server sozlamalari kiritilgandan keyin ishlaydi.
 
-- FACEIT profilini aniqlaydi va ro‘yxatdan o‘tishda kamida 100 ta match borligini API orqali tekshiradi.
-- Steam OpenID bilan SteamID’ni bog‘laydi va FACEIT profilidagi Steam akkaunti bilan solishtiradi.
-- Steam ulanishidan keyin ariza `pending` bo‘ladi; aktivlash uchun admin tasdig‘i so‘raladi.
-- `/check` buyrug‘i yoki level shartlarini avtomatik tekshiruvchi xizmat yo‘q.
-- Dalillar admin tomonidan tekshiriladi; bonusni iCafe balansiga yozish API’si ulanmagan.
-- iCafe API adapteri yo‘q.
+Butun pass hali avtomatik emas:
 
-Admin panelni o‘chirib qo‘yish avtomatlashtirishni yaratmaydi, faqat ariza va level oqimini to‘xtatadi. Avval quyidagi manbalarni ulab, avtomatik tekshiruvni to‘liq ishlatish kerak.
+- Level shartlarini bajarilgan matchlar bo‘yicha tekshiradigan /check oqimi hali ulanmagan.
+- FACEIT match statistikasi va raund/demolar tahlili level tekshiruviga ulanmagan.
+- iCafe adapteri a’zoni ro‘yxatdan o‘tkazishda topa oladi; sessiya o‘qish va bonus yozish usullari tayyorlangan, lekin level yakunlash jarayoniga hali ulanmagan.
+- Levelni tasdiqlash va bonusni yozish hozircha admin panel orqali bajariladi.
+- /health dagi full_automation_ready hali false; provayder API’si va maxfiy sozlamalar real tizimda tekshirilmagan.
 
 ## 45 level uchun tekshiruv manbalari
 
