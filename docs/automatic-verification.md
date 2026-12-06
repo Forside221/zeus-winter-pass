@@ -6,9 +6,9 @@ This document is the target workflow for the fully automated Winter Pass version
 
 Collect only:
 - iCafe member login/username (account identifier, not its password)
-- Steam profile URL and SteamID proof via Steam OpenID
+- Steam account verified through Steam OpenID; the application receives the SteamID and profile URL from that sign-in
 - FACEIT profile URL / player ID
-- CS2 Game Authentication Code for Valve match-history access, entered through a private HTTPS connection page
+- CS2 Game Authentication Code and the latest known `CSGO-...` match-sharing code, entered through a private HTTPS connection page
 - phone number if required by the published pass rules
 
 Never ask for a Steam password, Steam Guard code, iCafe password, or Steam Web API key from participants. The Steam match-history code is a sensitive read credential: encrypt it at rest, restrict access, allow replacement/revocation, and never echo it into logs or admin views.
@@ -44,7 +44,7 @@ The iCafe integration must expose member identity, PC identifier, session start/
 Do not enable automatic prize credits until the club confirms:
 1. iCafe product/vendor, cafe ID, member lookup and balance-credit API endpoints, and the API credential's permitted operations.
 2. A static server IP if the iCafe provider requires an IP allowlist.
-3. A club-owned FACEIT API credential and documented access to the iCafe session and balance APIs. The current CS2 match-history method uses the participant's SteamID, Game Authentication Code and known match-sharing code; it does not ask participants for a Steam Web API key.
-4. FACEIT API access and the match/player fields needed to verify every task.
-5. Whether CS2 Premier stats for each task can be derived from Valve match history/replays and whether any task must remain staff-reviewed.
+3. A club-owned FACEIT API credential and the match/player fields needed to verify each task.
+4. How to obtain authoritative FACEIT match details or demos for the tasks. Valve's match-history code must not be treated as proof of a FACEIT match.
+5. Whether the required task stats can be derived from the available match records/replays, and which tasks must remain staff-reviewed.
 6. The official reward arithmetic. The current rules' displayed total differs from summing its explicit level/milestone line items.
