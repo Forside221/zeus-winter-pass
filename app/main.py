@@ -8,6 +8,7 @@ from fastapi.responses import HTMLResponse, Response, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from app.cs2_history import get_next_match_code, SteamHistoryError
 from app.steam_secrets import encrypt_auth_code, normalize_auth_code, normalize_match_code, SecretConfigurationError
+from app.faceit_client import verify_account as verify_faceit_account, FaceitError
 
 BASE=Path(__file__).parent
 TASKS=json.loads((BASE/'tasks.json').read_text(encoding='utf-8'))
@@ -18,9 +19,12 @@ ADMIN_PASSWORD=os.getenv('ADMIN_PASSWORD','')
 ADMIN_USERS=json.loads(os.getenv('ADMIN_USERS_JSON','{}'))
 DB=os.getenv('DB_PATH','/data/winterpass.db')
 PUBLIC_BASE_URL=os.getenv('PUBLIC_BASE_URL','').strip().rstrip('/')
+FACEIT_API_KEY=os.getenv('FACEIT_API_KEY','').strip()
 Path(DB).parent.mkdir(parents=True,exist_ok=True)
 app=FastAPI(title='Zeus Winter Pass')
 basic=HTTPBasic()
+poller=None
+reminder_task=None
 
 def stamp(): return datetime.now(timezone.utc).isoformat()
 def connect():
@@ -32,7 +36,7 @@ def setup():
         c.executescript("""
         CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY, tg INTEGER UNIQUE NOT NULL, name TEXT NOT NULL,
           phone TEXT, icafe_login TEXT, steam TEXT, steam_id TEXT, steam_auth_encrypted TEXT, match_cursor TEXT,
-          faceit TEXT, matches INTEGER DEFAULT 0, status TEXT DEFAULT 'draft',
+          faceit TEXT, faceit_id TEXT, faceit_steam_id TEXT, matches INTEGER DEFAULT 0, status TEXT DEFAULT 'draft',
           step TEXT, waiting INTEGER DEFAULT 0, level INTEGER DEFAULT 1, joined TEXT, approved TEXT, finished TEXT);
         CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES people(id),
           level INTEGER NOT NULL, status TEXT DEFAULT 'pending', kind TEXT, file_id TEXT, filename TEXT,
@@ -51,9 +55,10 @@ def setup():
         CREATE INDEX IF NOT EXISTS submission_queue ON submissions(status,sent);
         """)
         columns={r['name'] for r in c.execute('PRAGMA table_info(people)')}
-        for name,kind in [('icafe_login','TEXT'),('steam_id','TEXT'),('steam_auth_encrypted','TEXT'),('match_cursor','TEXT')]:
+        for name,kind in [('icafe_login','TEXT'),('steam_id','TEXT'),('steam_auth_encrypted','TEXT'),('match_cursor','TEXT'),('faceit_id','TEXT'),('faceit_steam_id','TEXT')]:
             if name not in columns: c.execute('ALTER TABLE people ADD COLUMN '+name+' '+kind)
         c.execute("UPDATE people SET step='icafe' WHERE status='draft' AND icafe_login IS NULL AND step IN ('steam','faceit','matches')")
+        c.execute("UPDATE people SET step='faceit',matches=0,faceit_id=NULL,faceit_steam_id=NULL WHERE status='draft' AND icafe_login IS NOT NULL AND step='matches'")
 def require_admin(u:HTTPBasicCredentials=Depends(basic)):
     valid = False
     if ADMIN_USERS:
@@ -118,7 +123,7 @@ async def update(u):
     with connect() as c:
         p=c.execute('SELECT * FROM people WHERE tg=?',(tg,)).fetchone()
         if cmd=='/register' and p and p['status']=='rejected':
-            c.execute("UPDATE people SET status='draft',step='phone',phone=NULL,icafe_login=NULL,steam=NULL,steam_id=NULL,steam_auth_encrypted=NULL,match_cursor=NULL,faceit=NULL,matches=0 WHERE id=?",(p['id'],))
+            c.execute("UPDATE people SET status='draft',step='phone',phone=NULL,icafe_login=NULL,steam=NULL,steam_id=NULL,steam_auth_encrypted=NULL,match_cursor=NULL,faceit=NULL,faceit_id=NULL,faceit_steam_id=NULL,matches=0 WHERE id=?",(p['id'],))
             await message(chat,'Qayta ro‘yxatdan o‘tish. Telefon raqamingizni yuboring.',reply_markup={'keyboard':[[{'text':'📱 Telefon raqamimni yuborish','request_contact':True}]],'resize_keyboard':True,'one_time_keyboard':True})
             return
         if cmd in ('/start','/register') or not p:
@@ -126,7 +131,7 @@ async def update(u):
                 await message(chat,'Siz ro‘yxatdan o‘tgansiz. Buyruqlar: /task, /submit, /status, /leaderboard, /connectsteam.')
                 return
             if p and p['status']=='draft':
-                prompts={'icafe':'iCafe loginini yuboring.','faceit':'FACEIT profil havolasini yuboring.','matches':'FACEIT o‘yinlari sonini yuboring (kamida 100).','steam_auth':'Steam ulashni davom ettirish uchun /connectsteam yuboring.'}
+                prompts={'icafe':'iCafe loginini yuboring.','faceit':'FACEIT profil havolasini yuboring.','steam_auth':'Steam ulashni davom ettirish uchun /connectsteam yuboring.'}
                 prompt=prompts.get(p['step'],'Ro‘yxatdan o‘tish davom etmoqda. Oxirgi so‘ralgan ma’lumotni yuboring.')
                 await message(chat,prompt,reply_markup=({'keyboard':[[{'text':'📱 Telefon raqamimni yuborish','request_contact':True}]],'resize_keyboard':True,'one_time_keyboard':True} if p['step']=='phone' else {'remove_keyboard':True}))
                 return
@@ -165,24 +170,21 @@ async def update(u):
             elif step=='faceit':
                 if not valid_url(text,'faceit.com'):
                     await message(chat,'FACEIT profil havolasi noto‘g‘ri.'); return
-                candidate=canonical_profile(text)
-                others=c.execute("SELECT id,faceit FROM people WHERE id<>? AND faceit IS NOT NULL AND status IN ('pending','active','completed')",(p['id'],)).fetchall()
-                if any(canonical_profile(r['faceit'])==candidate for r in others):
-                    await message(chat,'Bu FACEIT akkaunti boshqa ishtirokchiga bog‘langan. Admin bilan bog‘laning.'); return
-                c.execute("UPDATE people SET faceit=?,step='matches' WHERE id=?",(text.strip().rstrip('/'),p['id']))
-                await message(chat,'FACEIT akkauntingizdagi o‘yinlar sonini kiriting (kamida 100).')
-            elif step=='matches':
-                try: n=int(text)
-                except ValueError: await message(chat,'O‘yinlar sonini raqam bilan yuboring.'); return
-                if n<100:
-                    await message(chat,'Nizom talabi: kamida 100 ta FACEIT o‘yini.'); return
-                try: base=secure_base_url()
+                try:
+                    base=secure_base_url()
+                    verified=await verify_faceit_account(text,steam_id='',api_key=FACEIT_API_KEY)
                 except HTTPException:
-                    await message(chat,'Xavfsiz Steam ulanish sahifasi hali sozlanmagan. Keyinroq /connectsteam yuboring.')
-                    return
-                c.execute("UPDATE people SET matches=?,step='steam_auth' WHERE id=?",(n,p['id']))
+                    await message(chat,'Xavfsiz Steam ulanish sahifasi hozircha sozlanmagan. Admin PUBLIC_BASE_URL ni HTTPS bilan sozlashi kerak.'); return
+                except FaceitError as exc:
+                    await message(chat,str(exc)); return
+                candidate=canonical_profile(text)
+                others=c.execute("SELECT id,faceit,faceit_id FROM people WHERE id<>? AND status IN ('draft','pending','active','completed')",(p['id'],)).fetchall()
+                if any((r['faceit_id'] and r['faceit_id']==verified.player_id) or (r['faceit'] and canonical_profile(r['faceit'])==candidate) for r in others):
+                    await message(chat,'Bu FACEIT akkaunti boshqa ishtirokchiga bog‘langan. Admin bilan bog‘laning.'); return
+                c.execute("UPDATE people SET faceit=?,faceit_id=?,faceit_steam_id=?,matches=?,step='steam_auth' WHERE id=?",
+                    (text.strip().rstrip('/'),verified.player_id,verified.steam_id,verified.verified_matches,p['id']))
                 link=base+'/connect#'+issue_connect_token(c,p['id'])
-                await message(chat,'Steam akkauntingizni tekshirish uchun xavfsiz ulanish sahifasini oching. Steam parolingizni kiritmang. Sahifaga Game Authentication Code va eng so‘nggi CSGO- match tokenini kiriting:')
+                await message(chat,'FACEIT profilingiz va kamida 100 ta CS2 match API orqali tekshirildi. Endi aynan shu FACEIT profiliga bog‘langan Steam akkauntni tasdiqlang. Parolingizni botga yubormang.')
                 await message(chat,link)
             return
         if cmd in ('/task','/level'):
@@ -244,10 +246,6 @@ async def reminders():
             for r in rows:
                 c.execute("UPDATE rewards SET status='overdue' WHERE id=?",(r['id'],))
                 await message(ADMIN_CHAT,'Bonus muddati o‘tdi: '+r['name']+' · '+str(r['level'])+'-daraja · '+str(r['amount'])+' so‘m.')
-@app.get('/health')
-def health(): return {'ok':True,'telegram_configured':bool(TOKEN),'admin_configured':bool(ADMIN_PASSWORD)}
-@app.get('/')
-def root(): return RedirectResponse('/admin')
 
 PAGE="""<!doctype html><html lang='uz'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Zeus Winter Pass</title><style>
 body{margin:0;background:#10141c;color:#edf1f7;font:15px system-ui}header,main{max-width:1200px;margin:auto;padding:20px}header{border-bottom:1px solid #30394a}h1{color:#e8b64c}nav{display:flex;gap:8px;flex-wrap:wrap}button{background:#263142;border:1px solid #40506a;color:white;padding:10px;border-radius:8px;cursor:pointer;margin:3px}.ok{background:#176047}.bad{background:#71323a}article,.metric{background:#1a2230;border:1px solid #30394a;border-radius:12px;padding:16px;margin:12px 0}.cards{display:flex;gap:12px;flex-wrap:wrap}.metric{min-width:130px}small{color:#a7b2c2}a{color:#82c8ff}table{width:100%;background:#1a2230}td,th{padding:9px;text-align:left;border-bottom:1px solid #30394a}#out{margin-top:20px}
@@ -256,7 +254,7 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return
 async function api(path,options){var r=await fetch('/api/admin/'+path,Object.assign({headers:{'Content-Type':'application/json'}},options||{}));var j=await r.json();if(!r.ok)throw Error(j.detail||'Xatolik');return j}
 async function load(tab){try{var m=await api('overview');document.getElementById('metrics').innerHTML=[['Ishtirokchi',m.participants],['Tekshiruv',m.pending],['Bonus kutilmoqda',m.rewards],['Muddati o‘tgan',m.overdue]].map(function(x){return '<div class=metric><small>'+x[0]+'</small><h2>'+x[1]+'</h2></div>'}).join('');tab=tab||'queue';var rows=await api(tab);var o=document.getElementById('out');o.dataset.tab=tab;
 if(tab==='queue')o.innerHTML='<h2>Dalillarni tekshirish</h2>'+rows.map(function(x){return '<article><b>#'+x.id+' · '+esc(x.name)+' · '+x.level+'-daraja</b><p>'+esc(x.task)+'</p><small>'+esc(x.phone)+' · iCafe: '+esc(x.icafe_login)+' · '+esc(x.sent)+' · <a target=_blank href="'+esc(x.faceit)+'">FACEIT</a></small><p>'+esc(x.evidence||x.filename||x.kind)+' '+(x.file_id?'<a target=_blank href="/api/admin/submissions/'+x.id+'/file">Faylni ko‘rish</a>':'')+'</p><button class=ok data-review="approved" data-id="'+x.id+'">Tasdiqlash</button><button class=bad data-review="rejected" data-id="'+x.id+'">Rad etish</button><button data-review="needs_more_evidence" data-id="'+x.id+'">Qayta so‘rash</button></article>'}).join('')||'<p>Tekshiruv kutilmayapti.</p>';
-else if(tab==='registrations')o.innerHTML='<h2>Yangi arizalar</h2>'+rows.map(function(x){return '<article><b>'+esc(x.name)+'</b><p>'+esc(x.phone)+' · iCafe: '+esc(x.icafe_login)+' · FACEIT o‘yinlari: '+x.matches+'</p><p><a target=_blank href="'+esc(x.steam)+'">Steam</a> · <a target=_blank href="'+esc(x.faceit)+'">FACEIT</a></p><button class=ok data-reg="approve" data-id="'+x.id+'">Tasdiqlash</button><button class=bad data-reg="reject" data-id="'+x.id+'">Rad etish</button></article>'}).join('')||'<p>Ariza yo‘q.</p>';
+else if(tab==='registrations')o.innerHTML='<h2>Yangi arizalar</h2>'+rows.map(function(x){return '<article><b>'+esc(x.name)+'</b><p>'+esc(x.phone)+' · iCafe: '+esc(x.icafe_login)+' · FACEIT matchlari: '+x.matches+' (API orqali tasdiqlangan)'+'</p><p><a target=_blank href="'+esc(x.steam)+'">Steam</a> · <a target=_blank href="'+esc(x.faceit)+'">FACEIT</a></p><button class=ok data-reg="approve" data-id="'+x.id+'">Tasdiqlash</button><button class=bad data-reg="reject" data-id="'+x.id+'">Rad etish</button></article>'}).join('')||'<p>Ariza yo‘q.</p>';
 else if(tab==='rewards')o.innerHTML='<h2>Bonuslar</h2>'+rows.map(function(x){return '<article><b>'+esc(x.name)+' · '+x.level+'-daraja · '+Number(x.amount).toLocaleString()+' so‘m</b><p>'+esc(x.phone)+' · iCafe: '+esc(x.icafe_login)+' · '+esc(x.status)+' · muddati: '+esc(x.due)+'</p>'+(x.status!=='paid'?'<button class=ok data-paid="'+x.id+'">Balansga o‘tkazildi</button>':'To‘langan: '+esc(x.paid))+'</article>'}).join('')||'<p>Bonus yo‘q.</p>';
 else if(tab==='participants')o.innerHTML='<h2>Ishtirokchilar</h2><table><tr><th>Nick</th><th>Holat</th><th>Yopilgan</th><th>Telefon</th><th>iCafe login</th><th>FACEIT</th></tr>'+rows.map(function(x){return '<tr><td>'+esc(x.name)+'</td><td>'+esc(x.status)+'</td><td>'+Math.min(45,x.level-1)+'/45</td><td>'+esc(x.phone)+'</td><td>'+esc(x.icafe_login)+'</td><td><a href="'+esc(x.faceit)+'">Profil</a></td></tr>'}).join('')+'</table>';
 else if(tab==='leaderboard')o.innerHTML='<h2>Leaderboard</h2><table><tr><th>#</th><th>Ishtirokchi</th><th>Daraja</th><th>Holat</th></tr>'+rows.map(function(x,i){return '<tr><td>'+ (i+1)+'</td><td>'+esc(x.name)+'</td><td>'+x.level+'/45</td><td>'+esc(x.status)+'</td></tr>'}).join('')+'</table>';
@@ -272,9 +270,9 @@ if(d.review||d.reg||d.paid)load(document.getElementById('out').dataset.tab)
 </script></html>"""
 @app.on_event('startup')
 async def initialize():
-    global poller
+    global poller, reminder_task
     setup()
-    asyncio.create_task(reminders())
+    reminder_task=asyncio.create_task(reminders())
     if TOKEN:
         try:
             await telegram('deleteWebhook',{'drop_pending_updates':False})
@@ -283,7 +281,9 @@ async def initialize():
     poller=asyncio.create_task(poll()) if TOKEN else None
 @app.on_event('shutdown')
 async def close():
-    if poller: poller.cancel()
+    tasks=[t for t in (poller,reminder_task) if t]
+    for t in tasks: t.cancel()
+    if tasks: await asyncio.gather(*tasks,return_exceptions=True)
 CONNECT_PAGE="""<!doctype html><html lang="uz"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Steam ulanishi · Zeus Winter Pass</title><style>body{font:16px system-ui;background:#10141c;color:#edf1f7;max-width:620px;margin:40px auto;padding:0 18px}main{background:#1a2230;border:1px solid #30394a;border-radius:14px;padding:22px}h1{color:#e8b64c}button{background:#d6a840;color:#111;border:0;border-radius:8px;padding:12px 16px;font-weight:700;cursor:pointer}input{box-sizing:border-box;width:100%;margin:8px 0 16px;padding:12px;border-radius:8px;border:1px solid #536177;background:#111722;color:white}small{color:#b9c3d1}.hidden{display:none}.error{color:#ff9e9e}</style><main><h1>⚡ Steam ulanishi</h1><p id="status">Xavfsiz ulanish tekshirilmoqda…</p><section id="steam" class="hidden"><p>Steam akkauntingiz egasi ekaningizni tasdiqlash uchun Steam’ga kiring. Biz Steam parolingizni ko‘rmaymiz.</p><form action="/connect/steam-login" method="post"><button>Steam orqali tasdiqlash</button></form></section><form id="codes" class="hidden"><label>Game Authentication Code</label><input name="auth_code" autocomplete="off" required placeholder="XXXX-XXXX-XXXX"><small>Bu kod match tarixini o‘qishga ruxsat beradi. Uni bot chatiga yubormang.</small><p><label>Eng so‘nggi match-sharing kodi</label><input name="match_code" autocomplete="off" required placeholder="CSGO-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"><small>Steam’dagi “Your most recently completed match token” maydonidan oling.</small></p><button type="submit">Xavfsiz saqlash va tekshirish</button></form></main><script>const statusEl=document.getElementById('status');async function refresh(){try{const r=await fetch('/api/connect/status',{credentials:'same-origin'});if(!r.ok)throw Error('Havola yaroqsiz yoki muddati tugagan. Botda /connectsteam yuborib yangisini oling.');const j=await r.json();document.getElementById('steam').classList.toggle('hidden',j.steam_verified);document.getElementById('codes').classList.toggle('hidden',!j.steam_verified);statusEl.textContent=j.steam_verified?'Steam akkauntingiz tasdiqlandi. Endi ikkala kodni kiriting.':'Avval Steam akkauntingizni tasdiqlang.'}catch(e){statusEl.textContent=e.message;statusEl.className='error'}}async function start(){let token=location.hash.slice(1);if(token){history.replaceState(null,'',location.pathname);try{const r=await fetch('/api/connect/session',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});token='';if(!r.ok)throw Error('Havola yaroqsiz yoki muddati tugagan.')}catch(e){statusEl.textContent=e.message;statusEl.className='error';return}}await refresh()}document.getElementById('codes').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.target);statusEl.textContent='Tekshirilmoqda…';try{const r=await fetch('/api/connect/steam',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({auth_code:f.get('auth_code'),match_code:f.get('match_code')})});const j=await r.json();if(!r.ok)throw Error(j.detail||'Ulanishda xatolik');document.getElementById('codes').classList.add('hidden');document.getElementById('steam').classList.add('hidden');statusEl.textContent='Steam match-history ulanishi saqlandi. Botga qayting.'}catch(err){statusEl.textContent=err.message;statusEl.className='error'}});start();</script></html>"""
 
 @app.get('/connect',response_class=HTMLResponse)
@@ -400,6 +400,8 @@ async def save_steam_connection(request:Request):
             raise HTTPException(409,'Passga ulangan Steam akkauntni almashtirib bo‘lmaydi.')
         if person['status'] in ('active','completed') and not person['steam_id']:
             raise HTTPException(409,'Pass boshlangan; Steam akkauntni keyin ulab bo‘lmaydi. Admin bilan bog‘laning.')
+        if person['faceit_steam_id'] and person['faceit_steam_id']!=row['steam_id']:
+            raise HTTPException(409,'Steam akkaunti FACEIT profiliga mos emas; boshqa akkauntni ulab bo‘lmaydi.')
         owner=c.execute("SELECT id FROM people WHERE steam_id=? AND id<>? AND status IN ('pending','active','completed')",(row['steam_id'],person['id'])).fetchone()
         if owner: raise HTTPException(409,'Bu Steam akkaunti boshqa passga bog‘langan.')
         try:
@@ -423,7 +425,17 @@ async def save_steam_connection(request:Request):
 @app.get('/admin',response_class=HTMLResponse)
 def panel(user=Depends(require_admin)): return HTMLResponse(PAGE)
 @app.get('/health')
-def health(): return {'ok':True,'telegram_configured':bool(TOKEN),'admin_configured':bool(ADMIN_PASSWORD)}
+def health():
+    return {
+        'ok':True,
+        'telegram_configured':bool(TOKEN),
+        'admin_configured':bool(ADMIN_PASSWORD or ADMIN_USERS),
+        'faceit_api_configured':bool(FACEIT_API_KEY),
+        'steam_encryption_configured':bool(os.getenv('FERNET_KEY','').strip()),
+        'steam_connection_url_configured':PUBLIC_BASE_URL.startswith('https://'),
+        'icafe_automatic_verification':False,
+        'icafe_automatic_credit':False
+    }
 @app.get('/')
 def home(): return RedirectResponse('/admin')
 @app.get('/api/admin/overview')
@@ -439,10 +451,10 @@ def queue(user=Depends(require_admin)):
         return [{**dict(r),'task':task(r['level'])['task']} for r in c.execute("SELECT s.*,p.name,p.phone,p.icafe_login,p.steam,p.steam_id,p.faceit FROM submissions s JOIN people p ON p.id=s.person WHERE s.status='pending' ORDER BY s.sent")]
 @app.get('/api/admin/registrations')
 def registrations(user=Depends(require_admin)):
-    with connect() as c:return [dict(x) for x in c.execute("SELECT id,tg,name,phone,icafe_login,steam,steam_id,faceit,matches,status,level,joined FROM people WHERE status='pending' ORDER BY joined")]
+    with connect() as c:return [dict(x) for x in c.execute("SELECT id,tg,name,phone,icafe_login,steam,steam_id,faceit,faceit_id,matches,status,level,joined FROM people WHERE status='pending' ORDER BY joined")]
 @app.get('/api/admin/participants')
 def participants(user=Depends(require_admin)):
-    with connect() as c:return [dict(x) for x in c.execute("SELECT id,tg,name,phone,icafe_login,steam,steam_id,faceit,matches,status,level,joined,approved,finished FROM people ORDER BY joined DESC")]
+    with connect() as c:return [dict(x) for x in c.execute("SELECT id,tg,name,phone,icafe_login,steam,steam_id,faceit,faceit_id,matches,status,level,joined,approved,finished FROM people ORDER BY joined DESC")]
 @app.get('/api/admin/rewards')
 def reward_list(user=Depends(require_admin)):
     with connect() as c:return [dict(x) for x in c.execute("SELECT r.*,p.name,p.phone,p.icafe_login FROM rewards r JOIN people p ON p.id=r.person ORDER BY r.due DESC")]
@@ -462,7 +474,19 @@ async def approve(pid:int,user=Depends(require_admin)):
         if not p: raise HTTPException(404,'Ariza topilmadi')
         if not p['icafe_login']: raise HTTPException(400,'iCafe login ro‘yxatdan o‘tmagan.')
         if not p['steam_id'] or not p['steam_auth_encrypted']: raise HTTPException(400,'Steam OpenID va match-history ulanishini avval yakunlang.')
-        if (p['matches'] or 0)<100: raise HTTPException(400,'FACEIT uchun 100 o‘yin talabi bajarilmagan')
+        if not p['faceit'] or not p['steam_id']: raise HTTPException(400,'FACEIT va Steam akkauntlarini ulashni yakunlang.')
+        if not p['faceit_id'] or not p['faceit_steam_id']:
+            try:
+                verified=await verify_faceit_account(p['faceit'],steam_id=p['steam_id'],api_key=FACEIT_API_KEY)
+            except FaceitError as exc:
+                code=503 if exc.code in ('missing_api_key','api_key_rejected','unavailable','timeout','rate_limited') else 400
+                raise HTTPException(code,str(exc))
+            duplicate=c.execute("SELECT 1 FROM people WHERE id<>? AND faceit_id=? AND status IN ('pending','active','completed')",(pid,verified.player_id)).fetchone()
+            if duplicate: raise HTTPException(409,'Bu FACEIT akkaunti boshqa passga bog‘langan.')
+            c.execute("UPDATE people SET faceit_id=?,faceit_steam_id=?,matches=? WHERE id=?",(verified.player_id,verified.steam_id,verified.verified_matches,pid))
+            p=c.execute("SELECT * FROM people WHERE id=?",(pid,)).fetchone()
+        if p['faceit_steam_id']!=p['steam_id']: raise HTTPException(400,'FACEIT akkaunti ulangan Steam akkauntiga mos emas; qayta tekshiring.')
+        if (p['matches'] or 0)<100: raise HTTPException(400,'FACEIT uchun kamida 100 ta CS2 match API orqali tasdiqlanishi kerak.')
         c.execute("UPDATE people SET status='active',level=1,approved=? WHERE id=?",(stamp(),pid))
         log(c,user,'registration_approved',pid,details={'faceit':p['faceit']})
     await message(p['tg'],'Registratsiyangiz tasdiqlandi! /task yuborib 1-darajani boshlang.')
