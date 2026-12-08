@@ -1,5 +1,6 @@
 import asyncio, hashlib, json, os, re, secrets, sqlite3
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 import httpx
@@ -9,7 +10,6 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from app.cs2_history import get_next_match_code, SteamHistoryError
 from app.steam_secrets import encrypt_auth_code, normalize_auth_code, normalize_match_code, SecretConfigurationError
 from app.faceit_client import verify_account as verify_faceit_account, FaceitError
-from app.icafe_client import ICafeClient, ICafeError
 
 BASE=Path(__file__).parent
 TASKS=json.loads((BASE/'tasks.json').read_text(encoding='utf-8'))
@@ -21,9 +21,6 @@ ADMIN_USERS=json.loads(os.getenv('ADMIN_USERS_JSON','{}'))
 DB=os.getenv('DB_PATH','/data/winterpass.db')
 PUBLIC_BASE_URL=os.getenv('PUBLIC_BASE_URL','').strip().rstrip('/') or os.getenv('RENDER_EXTERNAL_URL','').strip().rstrip('/')
 FACEIT_API_KEY=os.getenv('FACEIT_API_KEY','').strip()
-ICAFE_API_BASE_URL=os.getenv('ICAFE_API_BASE_URL','').strip().rstrip('/')
-ICAFE_API_KEY=os.getenv('ICAFE_API_KEY','').strip()
-ICAFE_CLUB_ID=os.getenv('ICAFE_CLUB_ID','').strip()
 Path(DB).parent.mkdir(parents=True,exist_ok=True)
 app=FastAPI(title='Zeus Winter Pass')
 basic=HTTPBasic()
@@ -41,7 +38,7 @@ def setup():
         CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY, tg INTEGER UNIQUE NOT NULL, name TEXT NOT NULL,
           phone TEXT, icafe_login TEXT, icafe_member_id TEXT, steam TEXT, steam_id TEXT, steam_auth_encrypted TEXT, match_cursor TEXT,
           faceit TEXT, faceit_id TEXT, faceit_steam_id TEXT, matches INTEGER DEFAULT 0, status TEXT DEFAULT 'draft',
-          step TEXT, waiting INTEGER DEFAULT 0, level INTEGER DEFAULT 1, joined TEXT, approved TEXT, finished TEXT);
+          step TEXT, waiting INTEGER DEFAULT 0, level INTEGER DEFAULT 1, joined TEXT, approved TEXT, finished TEXT, terms_accepted TEXT);
         CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES people(id),
           level INTEGER NOT NULL, status TEXT DEFAULT 'pending', kind TEXT, file_id TEXT, filename TEXT,
           evidence TEXT, match_ids TEXT DEFAULT '[]', sent TEXT, reviewed TEXT, reviewer TEXT, note TEXT);
@@ -59,7 +56,7 @@ def setup():
         CREATE INDEX IF NOT EXISTS submission_queue ON submissions(status,sent);
         """)
         columns={r['name'] for r in c.execute('PRAGMA table_info(people)')}
-        for name,kind in [('icafe_login','TEXT'),('icafe_member_id','TEXT'),('steam_id','TEXT'),('steam_auth_encrypted','TEXT'),('match_cursor','TEXT'),('faceit_id','TEXT'),('faceit_steam_id','TEXT')]:
+        for name,kind in [('icafe_login','TEXT'),('icafe_member_id','TEXT'),('steam_id','TEXT'),('steam_auth_encrypted','TEXT'),('match_cursor','TEXT'),('faceit_id','TEXT'),('faceit_steam_id','TEXT'),('terms_accepted','TEXT')]:
             if name not in columns: c.execute('ALTER TABLE people ADD COLUMN '+name+' '+kind)
         c.execute("UPDATE people SET step='icafe' WHERE status='draft' AND icafe_login IS NULL AND step IN ('steam','faceit','matches')")
         c.execute("UPDATE people SET step='faceit',matches=0,faceit_id=NULL,faceit_steam_id=NULL WHERE status='draft' AND icafe_login IS NOT NULL AND step='matches'")
@@ -126,24 +123,29 @@ async def update(u):
     cmd=text.split()[0].lower().split('@')[0] if text.startswith('/') else ''
     with connect() as c:
         p=c.execute('SELECT * FROM people WHERE tg=?',(tg,)).fetchone()
-        if cmd=='/register' and p and p['status']=='rejected':
-            c.execute("UPDATE people SET status='draft',step='phone',phone=NULL,icafe_login=NULL,icafe_member_id=NULL,steam=NULL,steam_id=NULL,steam_auth_encrypted=NULL,match_cursor=NULL,faceit=NULL,faceit_id=NULL,faceit_steam_id=NULL,matches=0 WHERE id=?",(p['id'],))
-            await message(chat,'Qayta ro‘yxatdan o‘tish. Telefon raqamingizni yuboring.',reply_markup={'keyboard':[[{'text':'📱 Telefon raqamimni yuborish','request_contact':True}]],'resize_keyboard':True,'one_time_keyboard':True})
-            return
         if cmd in ('/start','/register') or not p:
             if p and p['status']!='draft':
                 await message(chat,'Siz ro‘yxatdan o‘tgansiz. Buyruqlar: /task, /submit, /status, /leaderboard, /connectsteam.')
                 return
             if p and p['status']=='draft':
-                prompts={'icafe':'iCafe loginini yuboring.','faceit':'FACEIT profil havolasini yuboring.','steam_auth':'Steam ulashni davom ettirish uchun /connectsteam yuboring.'}
+                prompts={'consent':'Ro‘yxatdan o‘tishdan oldin qoidalarni ko‘rib, /agree buyrug‘i bilan rozilik bering.','icafe':'iCafe loginini yuboring.','faceit':'FACEIT profil havolasini yuboring.','steam_auth':'Steam ulashni davom ettirish uchun /connectsteam yuboring.'}
                 prompt=prompts.get(p['step'],'Ro‘yxatdan o‘tish davom etmoqda. Oxirgi so‘ralgan ma’lumotni yuboring.')
                 await message(chat,prompt,reply_markup=({'keyboard':[[{'text':'📱 Telefon raqamimni yuborish','request_contact':True}]],'resize_keyboard':True,'one_time_keyboard':True} if p['step']=='phone' else {'remove_keyboard':True}))
                 return
-            c.execute("INSERT INTO people(tg,name,status,step,joined) VALUES(?,?,'draft','phone',?)",(tg,user.get('first_name','Gamer'),stamp()))
-            await message(chat,'Winter Pass ro‘yxatdan o‘tish. Telefonni quyidagi tugma orqali yuboring.',
-                reply_markup={'keyboard':[[{'text':'📱 Telefon raqamimni yuborish','request_contact':True}]],'resize_keyboard':True,'one_time_keyboard':True})
+            c.execute("INSERT INTO people(tg,name,status,step,joined) VALUES(?,?,'draft','consent',?)",(tg,user.get('first_name','Gamer'),stamp()))
+            await message(chat,'⚡ ZEUS WINTER PASS — ro‘yxatdan o‘tish qoidalari\\n\\nSteam, FACEIT va iCafe akkauntlaringizni ulaganingizdan so‘ng ularni mavsum davomida o‘zgartirib bo‘lmaydi. Bir ishtirokchi — bitta Telegram, Steam, FACEIT va iCafe akkaunti. Ma’lumotlarni to‘g‘ri kiriting.\\n\\nBot vazifalarni va o‘yin natijalarini tekshiradi. Tasdiqlangan bonus iCafe loginiga 24 soat ichida qo‘lda o‘tkaziladi. iCafe API yoki klub sessiyasini tekshirish ishlatilmaydi.\\n\\nQoidalar va ma’lumotlaringizni qayta ishlashga rozilik bersangiz /agree yuboring. Rozilik bermasangiz ro‘yxatdan o‘tish davom etmaydi.')
             return
         p=c.execute('SELECT * FROM people WHERE tg=?',(tg,)).fetchone()
+        if cmd=='/agree':
+            if p and p['status']=='draft' and p['step']=='consent':
+                c.execute("UPDATE people SET terms_accepted=?,step='phone' WHERE id=?",(stamp(),p['id']))
+                await message(chat,'Roziligingiz saqlandi. Telefon raqamingizni tugma orqali yuboring.',reply_markup={'keyboard':[[{'text':'📱 Telefon raqamimni yuborish','request_contact':True}]],'resize_keyboard':True,'one_time_keyboard':True})
+            else:
+                await message(chat,'Avval /start orqali ro‘yxatdan o‘tishni boshlang.')
+            return
+        if p and p['status']=='draft' and p['step']=='consent':
+            await message(chat,'Avval qoidalarni o‘qing va rozilik uchun /agree yuboring.')
+            return
         if cmd=='/disconnectsteam':
             await message(chat,'Passga bog‘langan Steam va FACEIT akkauntlarini uzib yoki almashtirib bo‘lmaydi. Steam kodini yangilash uchun /connectsteam yuboring; faqat shu Steam akkaunti qabul qilinadi.'); return
         if cmd=='/connectsteam':
@@ -169,16 +171,11 @@ async def update(u):
             elif step=='icafe':
                 if not re.fullmatch(r'[A-Za-z0-9_.@-]{2,64}',text):
                     await message(chat,'iCafe login noto‘g‘ri ko‘rinishda. Loginni qayta yuboring.'); return
-                try:
-                    async with ICafeClient(ICAFE_API_BASE_URL,ICAFE_API_KEY,ICAFE_CLUB_ID) as icafe:
-                        member=await icafe.resolve_member(text)
-                except ICafeError as exc:
-                    await message(chat,str(exc)); return
-                other=c.execute("SELECT 1 FROM people WHERE id<>? AND icafe_member_id=? AND status IN ('draft','pending','active','completed')",(p['id'],member.member_id)).fetchone()
+                other=c.execute("SELECT 1 FROM people WHERE id<>? AND icafe_login=? COLLATE NOCASE AND status IN ('draft','pending','active','completed')",(p['id'],text)).fetchone()
                 if other:
-                    await message(chat,'Bu iCafe akkaunti boshqa ishtirokchiga bog‘langan. Klub xodimiga murojaat qiling.'); return
-                c.execute("UPDATE people SET icafe_login=?,icafe_member_id=?,step='faceit' WHERE id=?",(member.login,member.member_id,p['id']))
-                await message(chat,'iCafe akkauntingiz tekshirildi. Endi FACEIT profil havolasini yuboring.')
+                    await message(chat,'Bu iCafe logini boshqa ishtirokchiga bog‘langan. To‘g‘ri login bilan qayta urinib ko‘ring.'); return
+                c.execute("UPDATE people SET icafe_login=?,step='faceit' WHERE id=? AND icafe_login IS NULL",(text,p['id']))
+                await message(chat,'iCafe logini saqlandi. Uni mavsum davomida almashtirib bo‘lmaydi. Endi FACEIT profil havolasini yuboring.')
             elif step=='faceit':
                 if not valid_url(text,'faceit.com'):
                     await message(chat,'FACEIT profil havolasi noto‘g‘ri.'); return
@@ -252,12 +249,39 @@ async def poll():
             except Exception as e: print('Telegram polling error',type(e).__name__); await asyncio.sleep(5)
 async def reminders():
     while True:
-        await asyncio.sleep(1800)
-        with connect() as c:
-            rows=c.execute("SELECT r.id,r.level,r.amount,p.name FROM rewards r JOIN people p ON p.id=r.person WHERE r.status='pending' AND r.due<=?",(stamp(),)).fetchall()
-            for r in rows:
-                c.execute("UPDATE rewards SET status='overdue' WHERE id=?",(r['id'],))
-                await message(ADMIN_CHAT,'Bonus muddati o‘tdi: '+r['name']+' · '+str(r['level'])+'-daraja · '+str(r['amount'])+' so‘m.')
+        try:
+            now=datetime.now(ZoneInfo('Asia/Tashkent'))
+            local_day=now.date().isoformat()
+            with connect() as c:
+                last=c.execute("SELECT value FROM bot_state WHERE key='daily_reward_report_date'").fetchone()
+                rows=c.execute("SELECT r.id,r.level,r.amount,r.status,r.due,p.name,p.icafe_login,p.tg FROM rewards r JOIN people p ON p.id=r.person WHERE r.status IN ('pending','overdue') ORDER BY r.due,r.id").fetchall()
+                for r in rows:
+                    if r['status']=='pending' and r['due'] and r['due']<=stamp():
+                        c.execute("UPDATE rewards SET status='overdue' WHERE id=?",(r['id'],))
+                if now.hour>=4 and (not last or last['value']!=local_day) and ADMIN_CHAT:
+                    if rows:
+                        lines=['⚡ ZEUS WINTER PASS','💸 BONUSLARNI QO‘LDA HISOBGA O‘TKAZISH','Sana: '+now.strftime('%d.%m.%Y'),'']
+                        total=0
+                        for i,r in enumerate(rows,1):
+                            total+=r['amount']
+                            lines.extend([f"{i}) 👤 {r['name']}",f"   iCafe login: {r['icafe_login'] or 'ko‘rsatilmagan'}",f"   🎯 {r['level']}-daraja · 💰 {format(r['amount'], ',').replace(',', ' ')} so‘m",f"   🆔 Reward #{r['id']} · Telegram ID {r['tg']}",''])
+                        lines.append('Jami: '+format(total,',').replace(',',' ')+' so‘m · '+str(len(rows))+' ta bonus')
+                    else:
+                        lines=['⚡ ZEUS WINTER PASS','✅ Bugun kutilayotgan bonus yo‘q.','Sana: '+now.strftime('%d.%m.%Y')]
+                    report='\\n'.join(lines)
+                    chunks=[]; current=''
+                    for line in report.splitlines():
+                        if len(current)+len(line)+1>3500:
+                            chunks.append(current); current=''
+                        current+=( '\\n' if current else '')+line
+                    if current: chunks.append(current)
+                    for chunk in chunks: await telegram('sendMessage',{'chat_id':ADMIN_CHAT,'text':chunk})
+                    c.execute("INSERT OR REPLACE INTO bot_state(key,value) VALUES('daily_reward_report_date',?)",(local_day,))
+            await asyncio.sleep(60)
+        except asyncio.CancelledError: raise
+        except Exception as e:
+            print('Daily reward report error',type(e).__name__,str(e)[:180])
+            await asyncio.sleep(60)
 
 PAGE="""<!doctype html><html lang='uz'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Zeus Winter Pass</title><style>
 body{margin:0;background:#10141c;color:#edf1f7;font:15px system-ui}header,main{max-width:1200px;margin:auto;padding:20px}header{border-bottom:1px solid #30394a}h1{color:#e8b64c}nav{display:flex;gap:8px;flex-wrap:wrap}button{background:#263142;border:1px solid #40506a;color:white;padding:10px;border-radius:8px;cursor:pointer;margin:3px}.ok{background:#176047}.bad{background:#71323a}article,.metric{background:#1a2230;border:1px solid #30394a;border-radius:12px;padding:16px;margin:12px 0}.cards{display:flex;gap:12px;flex-wrap:wrap}.metric{min-width:130px}small{color:#a7b2c2}a{color:#82c8ff}table{width:100%;background:#1a2230}td,th{padding:9px;text-align:left;border-bottom:1px solid #30394a}#out{margin-top:20px}
@@ -547,7 +571,7 @@ async def review(sid:int,req:Request,user=Depends(require_admin)):
             c.execute("UPDATE people SET level=?,status=?,finished=CASE WHEN ?=45 THEN ? ELSE finished END WHERE id=?",(nxt,'completed' if lv==45 else 'active',lv,stamp(),s['person']))
             log(c,user,'level_approved',s['person'],sid,details={'level':lv,'reward_uzs':amount})
             note='Daraja '+str(lv)+' tasdiqlandi. '
-            if amount:note+='Bonus '+format(amount,',')+' so‘m 24 soat ichida iCafe balansiga tushiriladi. '
+            if amount:note+='Bonus '+format(amount,',')+' so‘m siz ko‘rsatgan iCafe akkauntiga 24 soat ichida qo‘lda o‘tkaziladi. '
             note+=('Pass yakunlandi!' if lv==45 else 'Keyingi daraja: '+str(nxt)+'. /task yuboring.')
         else:
             log(c,user,'submission_'+status,s['person'],sid,details={'reason':reason})
