@@ -133,7 +133,7 @@ async def update(u):
                 await message(chat,prompt,reply_markup=({'keyboard':[[{'text':'📱 Telefon raqamimni yuborish','request_contact':True}]],'resize_keyboard':True,'one_time_keyboard':True} if p['step']=='phone' else {'remove_keyboard':True}))
                 return
             c.execute("INSERT INTO people(tg,name,status,step,joined) VALUES(?,?,'draft','consent',?)",(tg,user.get('first_name','Gamer'),stamp()))
-            await message(chat,'⚡ ZEUS WINTER PASS — ro‘yxatdan o‘tish qoidalari\\n\\nSteam, FACEIT va iCafe akkauntlaringizni ulaganingizdan so‘ng ularni mavsum davomida o‘zgartirib bo‘lmaydi. Bir ishtirokchi — bitta Telegram, Steam, FACEIT va iCafe akkaunti. Ma’lumotlarni to‘g‘ri kiriting.\\n\\nBot vazifalarni va o‘yin natijalarini tekshiradi. Tasdiqlangan bonus iCafe loginiga 24 soat ichida qo‘lda o‘tkaziladi. iCafe API yoki klub sessiyasini tekshirish ishlatilmaydi.\\n\\nQoidalar va ma’lumotlaringizni qayta ishlashga rozilik bersangiz /agree yuboring. Rozilik bermasangiz ro‘yxatdan o‘tish davom etmaydi.')
+            await message(chat,'⚡ ZEUS WINTER PASS — ro‘yxatdan o‘tish qoidalari\n\nSteam, FACEIT va iCafe akkauntlaringizni ulaganingizdan so‘ng ularni mavsum davomida o‘zgartirib bo‘lmaydi. Bir ishtirokchi — bitta Telegram, Steam, FACEIT va iCafe akkaunti. Ma’lumotlarni to‘g‘ri kiriting.\n\nBot vazifalarni va o‘yin natijalarini tekshiradi. Tasdiqlangan bonus iCafe loginiga 24 soat ichida qo‘lda o‘tkaziladi. iCafe API yoki klub sessiyasini tekshirish ishlatilmaydi.\n\nQoidalar va ma’lumotlaringizni qayta ishlashga rozilik bersangiz /agree yuboring. Rozilik bermasangiz ro‘yxatdan o‘tish davom etmaydi.')
             return
         p=c.execute('SELECT * FROM people WHERE tg=?',(tg,)).fetchone()
         if cmd=='/agree':
@@ -268,12 +268,12 @@ async def reminders():
                         lines.append('Jami: '+format(total,',').replace(',',' ')+' so‘m · '+str(len(rows))+' ta bonus')
                     else:
                         lines=['⚡ ZEUS WINTER PASS','✅ Bugun kutilayotgan bonus yo‘q.','Sana: '+now.strftime('%d.%m.%Y')]
-                    report='\\n'.join(lines)
+                    report='\n'.join(lines)
                     chunks=[]; current=''
                     for line in report.splitlines():
                         if len(current)+len(line)+1>3500:
                             chunks.append(current); current=''
-                        current+=( '\\n' if current else '')+line
+                        current+=( '\n' if current else '')+line
                     if current: chunks.append(current)
                     for chunk in chunks: await telegram('sendMessage',{'chat_id':ADMIN_CHAT,'text':chunk})
                     c.execute("INSERT OR REPLACE INTO bot_state(key,value) VALUES('daily_reward_report_date',?)",(local_day,))
