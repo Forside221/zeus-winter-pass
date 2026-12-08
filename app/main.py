@@ -119,6 +119,7 @@ def connect_row_from_cookie(request,c):
 async def update(u):
     m=u.get('message')
     if not m: return
+    if m.get('chat',{}).get('type')!='private': return
     chat=m['chat']['id']; user=m['from']; tg=user['id']; text=(m.get('text') or m.get('caption') or '').strip()
     cmd=text.split()[0].lower().split('@')[0] if text.startswith('/') else ''
     with connect() as c:
