@@ -439,7 +439,20 @@ async def poll():
         while True:
             try:
                 r=await x.get('https://api.telegram.org/bot'+TOKEN+'/getUpdates',params={'offset':offset,'timeout':25,'allowed_updates':'["message"]'})
-                r.raise_for_status()
+                if r.status_code >= 400:
+                    try:
+                        payload=r.json()
+                        description=str(payload.get('description','Telegram API error'))
+                        error_code=payload.get('error_code',r.status_code)
+                    except ValueError:
+                        description='Telegram returned a non-JSON error'
+                        error_code=r.status_code
+                    print('Telegram getUpdates failed',error_code,description[:200])
+                    if error_code in (401, 409):
+                        await asyncio.sleep(30)
+                    else:
+                        await asyncio.sleep(5)
+                    continue
                 for u in r.json().get('result',[]):
                     await update(u)
                     offset=u['update_id']+1
