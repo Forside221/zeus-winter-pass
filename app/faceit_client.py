@@ -49,7 +49,7 @@ def nickname_from_url(profile_url: str) -> str:
 def _api_key(value: str | None = None) -> str:
     key = (value if value is not None else os.getenv("FACEIT_API_KEY", "")).strip()
     if not key:
-        raise FaceitError("missing_api_key", "Serverda FACEIT_API_KEY sozlanmagan.")
+        raise FaceitError("missing_api_key", "FACEIT tekshiruvi hali sozlanmagan. Klub xodimiga xabar bering.")
     return key
 
 
@@ -65,7 +65,7 @@ async def _get_json(client: httpx.AsyncClient, path: str, key: str, params=None)
     except httpx.HTTPError as exc:
         raise FaceitError("unavailable", "FACEIT xizmati hozircha ishlamayapti.") from exc
     if response.status_code in (401, 403):
-        raise FaceitError("api_key_rejected", "FACEIT API kaliti noto‘g‘ri yoki ruxsati yetarli emas.")
+        raise FaceitError("api_key_rejected", "Bot FACEIT ma’lumotlarini ololmadi. Klub xodimiga xabar bering.")
     if response.status_code == 404:
         raise FaceitError("not_found", "FACEIT profili yoki match tarixi topilmadi.")
     if response.status_code == 429:
@@ -99,13 +99,14 @@ async def verify_account(
         if not isinstance(player_id, str) or not player_id:
             raise FaceitError("bad_profile", "FACEIT profilidan player ID olinmadi.")
         games = player.get("games") or {}
-        game = games.get("cs2") or games.get("csgo") or {}
+        game = games.get("cs2") or {}
         linked_steam_id = str(game.get("game_player_id") or "").strip()
         if not linked_steam_id:
             raise FaceitError("steam_not_linked", "FACEIT profilida Steam akkaunti bog‘lanmagan.")
         if steam_id and linked_steam_id != steam_id:
             raise FaceitError("account_mismatch", "FACEIT va Steam profillari bir-biriga mos emas.")
 
+        seen = set()
         count = 0
         offset = 0
         while offset <= 900 and count < 100:
@@ -116,7 +117,7 @@ async def verify_account(
                 {
                     "game": "cs2",
                     "from": 0,
-                    "to": int(time.time() * 1000),
+                    "to": int(time.time()),
                     "offset": offset,
                     "limit": 100,
                 },
@@ -126,7 +127,11 @@ async def verify_account(
                 raise FaceitError("bad_history", "FACEIT match tarixi kutilgan formatda emas.")
             if not items:
                 break
-            count += len(items)
+            for item in items:
+                if not isinstance(item, dict) or not isinstance(item.get("match_id"), str) or not item["match_id"]:
+                    raise FaceitError("bad_history", "FACEIT o‘yinlar ro‘yxatini to‘liq qaytarmadi.")
+                seen.add(item["match_id"])
+            count = len(seen)
             offset += len(items)
         if count < 100:
             raise FaceitError("not_enough_matches", "FACEIT’da kamida 100 ta match bo‘lishi kerak.")

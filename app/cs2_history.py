@@ -5,6 +5,7 @@ full per-round statistics or a parsed demo; those are handled by later stages.
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from typing import Optional
@@ -13,8 +14,8 @@ import httpx
 
 ENDPOINT = "https://api.steampowered.com/ICSGOPlayers_730/GetNextMatchSharingCode/v1/"
 STEAM_ID_RE = re.compile(r"^7656119\d{10}$")
-AUTH_CODE_RE = re.compile(r"^[A-Z0-9]{4}(?:-[A-Z0-9]{4}){2}$", re.I)
-SHARE_CODE_RE = re.compile(r"^CSGO(?:-[A-Z0-9]{5}){5}$", re.I)
+from app.steam_secrets import AUTH_CODE_RE, MATCH_CODE_RE as SHARE_CODE_RE
+
 
 
 class SteamHistoryError(RuntimeError):
@@ -57,12 +58,17 @@ async def get_next_match_code(
     known_code = known_code.strip()
     validate_inputs(steam_id, auth_code, known_code)
 
+    key = os.environ.get("STEAM_WEB_API_KEY", "").strip()
+    if not key:
+        raise SteamHistoryError("server_key", "Steam ulanishi hali sozlanmagan. Klub xodimiga xabar bering.")
+
     owns_client = client is None
     http = client or httpx.AsyncClient(timeout=20)
     try:
         response = await http.get(
             ENDPOINT,
             params={
+                "key": key,
                 "steamid": steam_id,
                 "steamidkey": auth_code,
                 "knowncode": known_code,
@@ -81,7 +87,7 @@ async def get_next_match_code(
     if response.status_code == 412:
         raise SteamHistoryError("invalid_match_token", "Match token Steam’da topilmadi; yangi token kiriting.")
     if response.status_code in (403, 401):
-        raise SteamHistoryError("invalid_auth_code", "Steam match-history kodi noto‘g‘ri yoki bekor qilingan.")
+        raise SteamHistoryError("invalid_auth_code", "Steam ruxsatni tasdiqlamadi. Kodni tekshiring. Xato takrorlansa, klub xodimiga xabar bering.")
     if response.status_code in (429, 503):
         raise SteamHistoryError("steam_rate_limited", "Steam vaqtincha so‘rovlarni chekladi. Biroz kutib, qayta urinib ko‘ring.")
     if response.status_code != 200:
@@ -93,8 +99,8 @@ async def get_next_match_code(
     except (ValueError, KeyError, TypeError) as exc:
         raise SteamHistoryError("steam_bad_response", "Steam’dan kutilmagan javob keldi.") from exc
 
-    if not isinstance(code, str) or code.lower() in ("n/a", ""):
+    if code == "n/a":
         return NextMatch(code=None, current=True)
-    if not SHARE_CODE_RE.fullmatch(code):
+    if not isinstance(code, str) or not SHARE_CODE_RE.fullmatch(code):
         raise SteamHistoryError("steam_bad_response", "Steam noto‘g‘ri match tokenini qaytardi.")
     return NextMatch(code=code, current=False)

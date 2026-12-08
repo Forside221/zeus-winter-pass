@@ -6,7 +6,7 @@ import re
 
 from cryptography.fernet import Fernet, InvalidToken
 
-AUTH_CODE_RE = re.compile(r"^[A-Z0-9]{4}(?:-[A-Z0-9]{4}){2}$", re.I)
+AUTH_CODE_RE = re.compile(r"^[A-Z0-9]{4}-[A-Z0-9]{5}-[A-Z0-9]{4}$", re.I)
 MATCH_CODE_RE = re.compile(r"^CSGO(?:-[A-Z0-9]{5}){5}$", re.I)
 
 
@@ -15,16 +15,16 @@ class SecretConfigurationError(RuntimeError):
 
 
 def normalize_auth_code(value: str) -> str:
-    value = (value or "").strip().upper()
+    value = (value or "").strip()
     if not AUTH_CODE_RE.fullmatch(value):
-        raise ValueError("CS2 match-history authentication kodi formati noto‘g‘ri.")
+        raise ValueError("Steam ruxsat kodini XXXX-XXXXX-XXXX shaklida kiriting.")
     return value
 
 
 def normalize_match_code(value: str) -> str:
-    value = (value or "").strip().upper()
+    value = (value or "").strip()
     if not MATCH_CODE_RE.fullmatch(value):
-        raise ValueError("CS2 match-sharing kodi formati noto‘g‘ri.")
+        raise ValueError("O‘yin kodini CSGO- bilan birga Steam sahifasidan to‘liq nusxalang.")
     return value
 
 
