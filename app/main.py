@@ -312,7 +312,7 @@ async def initialize():
     if TOKEN:
         try:
             await telegram('deleteWebhook',{'drop_pending_updates':False})
-            await telegram('setMyCommands',{'commands':[{'command':'task','description':'Joriy daraja vazifasi'},{'command':'submit','description':'Vazifa dalilini yuborish'},{'command':'status','description':'Pass holatim'},{'command':'leaderboard','description':'Ishtirokchilar reytingi'},{'command':'connectsteam','description':'Shu Steam akkauntining kodini yangilash'}]})
+            await telegram('setMyCommands',{'commands':[{'command':'agree','description':'Qoidalarga rozilik berish'},{'command':'task','description':'Joriy daraja vazifasi'},{'command':'submit','description':'Vazifa dalilini yuborish'},{'command':'status','description':'Pass holatim'},{'command':'leaderboard','description':'Ishtirokchilar reytingi'},{'command':'connectsteam','description':'Shu Steam akkauntining kodini yangilash'}]})
         except Exception as e: print('Telegram initialization error',type(e).__name__)
     poller=asyncio.create_task(poll()) if TOKEN else None
 @app.on_event('shutdown')
@@ -434,8 +434,8 @@ async def save_steam_connection(request:Request):
         if not person: raise HTTPException(404,'Ishtirokchi topilmadi.')
         if person['steam_id'] and person['steam_id']!=row['steam_id']:
             raise HTTPException(409,'Passga ulangan Steam akkauntni almashtirib bo‘lmaydi.')
-        if person['step']=='steam_auth' and (not person['icafe_member_id'] or not person['faceit_id'] or person['faceit_steam_id']!=row['steam_id']):
-            raise HTTPException(409,'iCafe, FACEIT yoki Steam avtomatik tekshiruvi to‘liq yakunlanmagan.')
+        if person['step']=='steam_auth' and (not person['faceit_id'] or person['faceit_steam_id']!=row['steam_id']):
+            raise HTTPException(409,'FACEIT yoki Steam akkaunti mosligi tekshiruvi to‘liq yakunlanmagan.')
         if person['status'] in ('active','completed') and not person['steam_id']:
             raise HTTPException(409,'Pass boshlangan; Steam akkauntni keyin ulab bo‘lmaydi. Admin bilan bog‘laning.')
         if person['faceit_steam_id'] and person['faceit_steam_id']!=row['steam_id']:
@@ -473,20 +473,20 @@ def health():
     except SecretConfigurationError:
         encryption_ready=False
     faceit_ready=bool(FACEIT_API_KEY)
-    icafe_ready=bool(ICAFE_API_BASE_URL and ICAFE_API_KEY and ICAFE_CLUB_ID)
-    registration_ready=bool(TOKEN and faceit_ready and icafe_ready and encryption_ready and secure_url)
+    registration_ready=bool(TOKEN and faceit_ready and encryption_ready and secure_url)
     return {
         'ok':True,
         'registration_ready':registration_ready,
         'full_automation_ready':False,
         'telegram_configured':bool(TOKEN),
         'faceit_api_configured':faceit_ready,
-        'icafe_api_configured':icafe_ready,
+        'icafe_api_required':False,
+        'icafe_login_collection':True,
+        'reward_report_chat_configured':bool(ADMIN_CHAT),
         'steam_encryption_configured':encryption_ready,
         'steam_connection_url_configured':secure_url,
         'level_automatic_verification':False,
-        'icafe_session_verification':False,
-        'icafe_automatic_credit':False
+        'manual_reward_payout':True
     }
 @app.get('/')
 def home(): return RedirectResponse('/admin')
