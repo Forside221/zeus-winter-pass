@@ -5,7 +5,6 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
-from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -84,23 +83,15 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         account=FaceitAccount('p1','test',STEAM,100)
         with patch.object(bot,'verify_faceit_account',AsyncMock(return_value=account)):
             await self.send('https://www.faceit.com/en/players/test')
+        with patch.object(bot,'resolve_steam_profile',new_callable=AsyncMock,side_effect=["76561190000000002",STEAM]):
+            await self.send('https://steamcommunity.com/profiles/76561190000000002')
+            self.assertIn('mos kelmadi',self.messages(101)[-1])
+            await self.send('https://steamcommunity.com/profiles/'+STEAM)
         token=self.messages(101)[-1].split('#')[1]
         headers={'Origin':ORIGIN}
         r=await self.api.post('/api/connect/session',json={'token':token},headers=headers)
         self.assertEqual(r.status_code,200)
-        r=await self.api.post('/connect/steam-login',headers=headers)
-        self.assertEqual(r.status_code,303)
-        fields={k:v[0] for k,v in parse_qs(urlsplit(r.headers['Location']).query).items()}
-        callback=fields['openid.return_to']
-        fields.update({'openid.op_endpoint':'https://steamcommunity.com/openid/login','openid.mode':'id_res',
-                       'openid.identity':'https://steamcommunity.com/openid/id/'+STEAM,
-                       'openid.claimed_id':'https://steamcommunity.com/openid/id/'+STEAM})
-        client=AsyncMock()
-        client.__aenter__.return_value=client
-        client.post.return_value=httpx.Response(200,text='is_valid:true\n')
-        with patch.object(bot.httpx,'AsyncClient',return_value=client):
-            r=await self.api.get(callback+'&'+str(httpx.QueryParams(fields)))
-        self.assertEqual(r.status_code,303,r.text)
+        self.assertEqual((await self.api.post('/connect/steam-login',headers=headers)).status_code,404)
         with patch.object(bot,'get_next_match_code',new_callable=AsyncMock) as valve:
             r=await self.api.post('/api/connect/steam',headers=headers,json={'auth_code':AUTH,'match_code':SHARE})
             self.assertEqual(r.status_code,200,r.text)
@@ -110,8 +101,6 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(decrypt_auth_code(p['steam_auth_encrypted']),AUTH)
         self.assertNotEqual(p['steam_auth_encrypted'],AUTH)
         self.assertEqual((await self.api.post('/api/connect/session',json={'token':token},headers=headers)).status_code,410)
-        await self.send('/faceit')
-        self.assertEqual(self.one('select faceit_id from people')[0],'p1')
         await self.send('✅ Tekshirish')
         await self.send('✅ Tekshirish')
         self.assertEqual(self.one('select level from people')[0],2)
@@ -223,8 +212,9 @@ class Flow(unittest.IsolatedAsyncioTestCase):
     async def test_config_private_routes_and_offset(self):
         self.assertEqual((await self.api.get('/admin')).status_code,401)
         self.assertEqual((await self.api.get('/api/admin/participants')).status_code,401)
-        self.assertTrue((await self.api.get('/health')).json()['registration_ready'])
-        with patch.dict(os.environ,STEAM_WEB_API_KEY=''):
+        with patch.object(bot,'STEAM_WEB_API_KEY','fixture'):
+            self.assertTrue(bot.health()['registration_ready'])
+        with patch.object(bot,'STEAM_WEB_API_KEY',''):
             self.assertFalse(bot.health()['registration_ready'])
         await self.send('/start')
         first=len(self.messages(101))
@@ -341,8 +331,7 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.one('select count(*) from submissions')[0],0)
         self.assertIn('20 MB',self.messages(101)[-1])
         res=await self.api.get('/connect/steam-callback')
-        self.assertEqual(res.status_code,400)
-        self.assertIn('text/html',res.headers['content-type'])
+        self.assertEqual(res.status_code,404)
 
 
 if __name__=='__main__':

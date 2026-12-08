@@ -5,11 +5,11 @@ Telegram bot and administrator panel for the Zeus Gaming Club 2026–2027 CS2 pa
 ## Participant registration
 
 1. The bot shows the pass rules before collecting registration information. The participant must press **Roziman** or send `/agree` to continue.
-2. The participant shares their own phone number, enters their iCafe login, provides their FACEIT profile and securely connects Steam.
+2. The participant shares their own phone number, enters their iCafe login, provides their FACEIT profile and Steam profile link, then submits the two CS2 match-history codes on a secure page. Steam sign-in is not required.
 3. The participant is told that Telegram, iCafe, FACEIT and Steam accounts cannot be changed during the season once linked. Duplicate iCafe logins, FACEIT IDs and Steam IDs are rejected.
 4. iCafe is not integrated by API: the bot does not verify iCafe membership, balance, top-ups or club sessions. It stores the iCafe login only so staff can pay a reward to the right account.
 
-Steam is linked using Steam OpenID. Steam Game Authentication and match-sharing codes are submitted only on the bot's HTTPS connection page; the authentication code is encrypted with `FERNET_KEY`. The FACEIT profile and CS2 match eligibility are checked using the club's server-side `FACEIT_API_KEY`.
+The Steam profile link is resolved to a SteamID and must match the Steam account linked to the participant's FACEIT profile. Numeric `/profiles/<SteamID>` links work directly; vanity `/id/<name>` links are resolved using `STEAM_WEB_API_KEY`. The participant never signs in to Steam or shares their Steam password. Steam Game Authentication and match-sharing codes are submitted only on the bot's HTTPS connection page; the authentication code is encrypted with `FERNET_KEY`. The FACEIT profile and CS2 match eligibility are checked using the club's server-side `FACEIT_API_KEY`.
 
 ## Rewards and group report
 

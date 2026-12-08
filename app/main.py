@@ -1,4 +1,3 @@
-from html import escape
 import asyncio, hashlib, json, os, re, secrets, sqlite3
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -24,6 +23,7 @@ ADMIN_USERS=json.loads(os.getenv('ADMIN_USERS_JSON','{}'))
 DB=os.getenv('DB_PATH','/data/winterpass.db')
 PUBLIC_BASE_URL=os.getenv('PUBLIC_BASE_URL','').strip().rstrip('/') or os.getenv('RENDER_EXTERNAL_URL','').strip().rstrip('/')
 FACEIT_API_KEY=os.getenv('FACEIT_API_KEY','').strip()
+STEAM_WEB_API_KEY=os.getenv('STEAM_WEB_API_KEY','').strip()
 Path(DB).parent.mkdir(parents=True,exist_ok=True)
 app=FastAPI(title='Zeus Winter Pass')
 basic=HTTPBasic()
@@ -63,6 +63,7 @@ def setup():
         columns={r['name'] for r in c.execute('PRAGMA table_info(people)')}
         for name,kind in [('icafe_login','TEXT'),('icafe_member_id','TEXT'),('steam_id','TEXT'),('steam_auth_encrypted','TEXT'),('match_cursor','TEXT'),('faceit_id','TEXT'),('faceit_steam_id','TEXT'),('terms_accepted','TEXT'),('candidate_login','TEXT')]:
             if name not in columns: c.execute('ALTER TABLE people ADD COLUMN '+name+' '+kind)
+        c.execute("UPDATE people SET step='steam_profile',steam=NULL,steam_id=NULL WHERE status='draft' AND step='steam_auth' AND faceit_steam_id IS NOT NULL")
         c.execute("UPDATE people SET step='icafe' WHERE status='draft' AND icafe_login IS NULL AND step IN ('steam','faceit','matches','steam_auth')")
         c.execute("UPDATE people SET step='faceit' WHERE status='draft' AND icafe_login IS NOT NULL AND step='steam'")
         c.execute("UPDATE people SET step='faceit',matches=0,faceit_id=NULL,faceit_steam_id=NULL WHERE status='draft' AND icafe_login IS NOT NULL AND step='matches'")
@@ -108,12 +109,12 @@ def secure_base_url():
         raise HTTPException(503,'Xavfsiz ulanish sahifasi uchun HTTPS PUBLIC_BASE_URL sozlanmagan.')
     return PUBLIC_BASE_URL
 
-def issue_connect_token(c,pid):
+def issue_connect_token(c,pid,steam_id=None):
     raw=secrets.token_urlsafe(32)
     now=datetime.now(timezone.utc)
     c.execute('DELETE FROM steam_connect_tokens WHERE expires<=?',(now.isoformat(),))
-    c.execute('INSERT INTO steam_connect_tokens(token_hash,person,created,expires) VALUES(?,?,?,?)',
-      (hashlib.sha256(raw.encode()).hexdigest(),pid,now.isoformat(),(now+timedelta(minutes=20)).isoformat()))
+    c.execute('INSERT INTO steam_connect_tokens(token_hash,person,created,expires,steam_id) VALUES(?,?,?,?,?)',
+      (hashlib.sha256(raw.encode()).hexdigest(),pid,now.isoformat(),(now+timedelta(minutes=20)).isoformat(),steam_id))
     return raw
 
 def find_connect_token(c,raw):
@@ -140,7 +141,8 @@ PROMPTS = {
     'icafe': 'Bonus tushadigan iCafe hisobingizning loginini yuboring.',
     'icafe_confirm': 'Login to‘g‘ri bo‘lsa, «Loginni tasdiqlash»ni bosing. Xato bo‘lsa, «Qayta kiritish»ni bosing.',
     'faceit': 'FACEIT profilingiz havolasini yuboring. Masalan, https://www.faceit.com/en/players/NICK',
-    'steam_auth': 'Steam akkauntingizni ulash uchun /connectsteam buyrug‘ini yuboring. FACEIT havolasini xato kiritgan bo‘lsangiz, /faceit buyrug‘ini yuboring.',
+    'steam_profile': 'Steam akkauntingizning profil havolasini yuboring. Masalan, https://steamcommunity.com/profiles/7656119… yoki https://steamcommunity.com/id/username',
+    'steam_codes': 'Steam profilingiz saqlandi. Match tarixiga ruxsat berish uchun /connectsteam yuboring.',
 }
 STATUS = {'draft':'Ro‘yxatdan o‘tish davom etmoqda', 'pending':'Ariza ko‘rib chiqilmoqda', 'active':'Pass faol', 'completed':'Pass yakunlangan', 'rejected':'Ariza rad etilgan'}
 def keyboard(*buttons):
@@ -156,6 +158,31 @@ def enqueue(c, chat, text, **kwargs):
     if chat:
         c.execute("INSERT INTO outbox(payload) VALUES(?)",
                   (json.dumps({'chat_id':chat,'text':text,**kwargs}, ensure_ascii=False),))
+
+async def resolve_steam_profile(profile_url):
+    """Resolve a Steam Community profile link without signing the participant in."""
+    if not valid_url(profile_url, 'steamcommunity.com'):
+        return None
+    parsed=urlparse(profile_url.strip())
+    parts=[part for part in parsed.path.split('/') if part]
+    if len(parts)!=2:
+        return None
+    kind,value=parts
+    if kind.lower()=='profiles' and re.fullmatch(r'7656119\d{10}',value):
+        return value
+    if kind.lower()!='id' or not re.fullmatch(r'[A-Za-z0-9_-]{2,64}',value) or not STEAM_WEB_API_KEY:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=12) as client:
+            response=await client.get('https://api.steampowered.com/ISteamUser/ResolveVanityURL/v1/',
+                params={'key':STEAM_WEB_API_KEY,'vanityurl':value})
+            response.raise_for_status()
+            result=response.json().get('response',{})
+        steam_id=result.get('steamid') if result.get('success')==1 else None
+        return steam_id if isinstance(steam_id,str) and re.fullmatch(r'7656119\d{10}',steam_id) else None
+    except (httpx.HTTPError,ValueError,TypeError):
+        return None
+
 
 async def update(u):
     m = u.get('message') or {}
@@ -197,7 +224,7 @@ async def handle(c, m):
         else:
             enqueue(c,chat,STATUS.get(p['status'],'Holat noma’lum')+'. Joriy vazifangizni /task orqali ko‘ring.',reply_markup=MENU)
         return
-    if cmd=='/faceit' and p['status']=='draft' and p['step']=='steam_auth':
+    if cmd=='/faceit' and p['status']=='draft' and p['step'] in ('steam_profile','steam_codes'):
         c.execute("DELETE FROM steam_connect_tokens WHERE person=?",(p['id'],))
         c.execute("UPDATE people SET step='faceit',faceit=NULL,faceit_id=NULL,faceit_steam_id=NULL,matches=0 WHERE id=?",(p['id'],))
         enqueue(c,chat,PROMPTS['faceit'])
@@ -207,15 +234,15 @@ async def handle(c, m):
     if cmd=='/disconnectsteam':
         await message(chat,'Passga bog‘langan Steam va FACEIT akkauntlarini uzib yoki almashtirib bo‘lmaydi. Steam kodini yangilash uchun /connectsteam yuboring; faqat shu Steam akkaunti qabul qilinadi.'); return
     if cmd=='/connectsteam':
-        allowed=(p['status']=='draft' and p['step']=='steam_auth') or p['status']=='pending' or (p['status'] in ('active','completed') and bool(p['steam_id']))
+        allowed=(p['status']=='draft' and p['step']=='steam_codes' and bool(p['steam_id'])) or (p['status'] in ('active','completed') and bool(p['steam_id']))
         if not allowed:
             await message(chat,PROMPTS.get(p['step'], 'Steam ulanishi uchun klub xodimiga murojaat qiling.')); return
         try: base=secure_base_url()
         except HTTPException:
             await message(chat,'Xavfsiz ulanish sahifasi hozircha sozlanmagan.'); return
-        link=base+'/connect#'+issue_connect_token(c,p['id'])
-        note='Steam ulanish havolasi 20 daqiqa amal qiladi. Parolingizni faqat Steam rasmiy sahifasida kiriting.'
-        if p['steam_id']: note+=' Akkauntni almashtirish bloklangan; bu havola faqat shu Steam akkauntining kodini yangilaydi.'
+        link=base+'/connect#'+issue_connect_token(c,p['id'],p['steam_id'])
+        note='CS2 match-history kodlarini kiritish havolasi 20 daqiqa amal qiladi. Steam’ga kirish yoki parol berish talab qilinmaydi.'
+        if p['steam_id']: note+=' Ulangan profilni almashtirib bo‘lmaydi. Havola faqat shu akkaunt kodlarini yangilaydi.'
         await message(chat,note)
         await message(chat,link); return
     if p['status']=='draft':
@@ -253,7 +280,6 @@ async def handle(c, m):
             if not valid_url(text,'faceit.com'):
                 await message(chat,PROMPTS['faceit']); return
             try:
-                base=secure_base_url()
                 verified=await verify_faceit_account(text,steam_id='',api_key=FACEIT_API_KEY)
             except HTTPException:
                 await message(chat,'Steam ulanish sahifasi hali sozlanmagan. Klub xodimiga xabar bering.'); return
@@ -263,10 +289,22 @@ async def handle(c, m):
             others=c.execute("SELECT id,faceit,faceit_id FROM people WHERE id<>? AND steam_id IS NOT NULL AND status IN ('pending','active','completed')",(p['id'],)).fetchall()
             if any((r['faceit_id'] and r['faceit_id']==verified.player_id) or (r['faceit'] and canonical_profile(r['faceit'])==candidate) for r in others):
                 await message(chat,'Bu FACEIT profili boshqa ishtirokchiga bog‘langan. O‘z profilingiz havolasini yuboring.'); return
-            c.execute("UPDATE people SET faceit=?,faceit_id=?,faceit_steam_id=?,matches=?,step='steam_auth' WHERE id=?",
+            c.execute("UPDATE people SET faceit=?,faceit_id=?,faceit_steam_id=?,matches=?,step='steam_profile' WHERE id=?",
                 (text.strip().rstrip('/'),verified.player_id,verified.steam_id,verified.verified_matches,p['id']))
-            link=base+'/connect#'+issue_connect_token(c,p['id'])
-            await message(chat,'FACEIT profilingizda kamida 100 ta CS2 o‘yini tasdiqlandi. Quyidagi havola orqali shu profilga bog‘langan Steam akkauntiga kiring. Profilni xato tanlagan bo‘lsangiz, /faceit yuboring.')
+            await message(chat,'FACEIT profilingizda kamida 100 ta CS2 o‘yini tasdiqlandi. Endi FACEIT profilingizda ko‘rsatilgan Steam akkauntining profil havolasini yuboring.')
+        elif step=='steam_profile':
+            steam_id=await resolve_steam_profile(text)
+            if steam_id is None:
+                await message(chat,PROMPTS['steam_profile']); return
+            if steam_id!=p['faceit_steam_id']:
+                await message(chat,'Bu Steam profili FACEIT profilingizga bog‘langan akkaunt bilan mos kelmadi. FACEIT’dagi Steam akkauntingiz profil havolasini yuboring yoki /faceit bilan FACEIT profilini tuzating.'); return
+            owner=c.execute("SELECT id FROM people WHERE id<>? AND steam_id=? AND status IN ('pending','active','completed')",(p['id'],steam_id)).fetchone()
+            if owner:
+                await message(chat,'Bu Steam akkaunti boshqa ishtirokchiga bog‘langan. Klub xodimiga murojaat qiling.'); return
+            profile='https://steamcommunity.com/profiles/'+steam_id
+            c.execute("UPDATE people SET steam=?,steam_id=?,step='steam_codes' WHERE id=? AND status='draft' AND step='steam_profile'",(profile,steam_id,p['id']))
+            link=secure_base_url()+'/connect#'+issue_connect_token(c,p['id'],steam_id)
+            await message(chat,'Steam profil havolasi FACEIT akkauntingiz bilan mos. Steam orqali avtorizatsiya talab qilinmaydi. Match tarixi uchun quyidagi sahifada Steam’dan olgan ikkala CS2 kodini kiriting.')
             await message(chat,link)
         return
     if cmd in ('/task','/level'):
@@ -540,7 +578,7 @@ async def close():
     tasks=[t for t in (poller,reminder_task,sender_task) if t]
     for t in tasks: t.cancel()
     if tasks: await asyncio.gather(*tasks,return_exceptions=True)
-CONNECT_PAGE="""<!doctype html><html lang="uz"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Steam ulanishi · Zeus Winter Pass</title><style>body{font:16px system-ui;background:#10141c;color:#edf1f7;max-width:620px;margin:40px auto;padding:0 18px}main{background:#1a2230;border:1px solid #30394a;border-radius:14px;padding:22px}h1{color:#e8b64c}button{background:#d6a840;color:#111;border:0;border-radius:8px;padding:12px 16px;font-weight:700;cursor:pointer}a{color:#9bd6ff}input{box-sizing:border-box;width:100%;margin:8px 0 16px;padding:12px;border-radius:8px;border:1px solid #536177;background:#111722;color:white}small{color:#b9c3d1}.hidden{display:none}.error{color:#ff9e9e}</style><main><h1>⚡ Steam ulanishi</h1><p id="status">Xavfsiz ulanish tekshirilmoqda…</p><section id="steam" class="hidden"><p>Steam akkauntingiz egasi ekaningizni tasdiqlash uchun Steam’ga kiring. Biz Steam parolingizni ko‘rmaymiz.</p><form action="/connect/steam-login" method="post"><button>Steam orqali tasdiqlash</button></form></section><form id="codes" class="hidden"><p><a href="https://help.steampowered.com/en/wizard/HelpWithGameIssue/?appid=730&amp;issueid=128" target="_blank" rel="noreferrer">Steam sahifasidan ikkala kodni olish</a></p><label>Ruxsat kodi (Game Authentication Code)</label><input name="auth_code" autocomplete="off" required placeholder="XXXX-XXXXX-XXXX"><small>Bu kod match tarixini o‘qishga ruxsat beradi. Uni bot chatiga yubormang.</small><p><label>Eng so‘nggi match-sharing kodi</label><input name="match_code" autocomplete="off" required placeholder="CSGO-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"><small>Steam’dagi “Your most recently completed match token” maydonidan oling.</small></p><button type="submit">Xavfsiz saqlash va tekshirish</button></form></main><script>const statusEl=document.getElementById('status');async function refresh(){try{const r=await fetch('/api/connect/status',{credentials:'same-origin'});if(!r.ok)throw Error('Havola yaroqsiz yoki muddati tugagan. Botda /connectsteam yuborib yangisini oling.');const j=await r.json();document.getElementById('steam').classList.toggle('hidden',j.steam_verified);document.getElementById('codes').classList.toggle('hidden',!j.steam_verified);statusEl.textContent=j.steam_verified?'Steam akkauntingiz tasdiqlandi. Endi ikkala kodni kiriting.':'Avval Steam akkauntingizni tasdiqlang.'}catch(e){statusEl.textContent=e.message;statusEl.className='error'}}async function start(){let token=location.hash.slice(1);if(token){history.replaceState(null,'',location.pathname);try{const r=await fetch('/api/connect/session',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});token='';if(!r.ok)throw Error('Havola yaroqsiz yoki muddati tugagan.')}catch(e){statusEl.textContent=e.message;statusEl.className='error';return}}await refresh()}document.getElementById('codes').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.target);statusEl.textContent='Tekshirilmoqda…';try{const r=await fetch('/api/connect/steam',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({auth_code:f.get('auth_code'),match_code:f.get('match_code')})});const j=await r.json();if(!r.ok)throw Error(j.detail||'Ulanishda xatolik');document.getElementById('codes').classList.add('hidden');document.getElementById('steam').classList.add('hidden');statusEl.textContent='Steam o‘yinlar tarixiga ruxsat saqlandi. Botga qayting.'}catch(err){statusEl.textContent=err.message;statusEl.className='error'}});start();</script></html>"""
+CONNECT_PAGE="""<!doctype html><html lang="uz"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>CS2 match tarixi · Zeus Winter Pass</title><style>body{font:16px system-ui;background:#10141c;color:#edf1f7;max-width:620px;margin:40px auto;padding:0 18px}main{background:#1a2230;border:1px solid #30394a;border-radius:14px;padding:22px}h1{color:#e8b64c}button{background:#d6a840;color:#111;border:0;border-radius:8px;padding:12px 16px;font-weight:700;cursor:pointer}a{color:#9bd6ff}input{box-sizing:border-box;width:100%;margin:8px 0 16px;padding:12px;border-radius:8px;border:1px solid #536177;background:#111722;color:white}small{color:#b9c3d1}.error{color:#ff9e9e}</style><main><h1>⚡ CS2 match tarixi</h1><p id="status">Ulanish havolasi tekshirilmoqda…</p><form id="codes"><p><a href="https://help.steampowered.com/en/wizard/HelpWithGameIssue/?appid=730&amp;issueid=128" target="_blank" rel="noreferrer">Steam sahifasidan ikkala kodni olish</a></p><label>Game Authentication Code</label><input name="auth_code" autocomplete="off" required placeholder="XXXX-XXXXX-XXXX"><small>Match tarixiga kirish kodi. Uni chatga yubormang.</small><p><label>Eng so‘nggi match-sharing kodi</label><input name="match_code" autocomplete="off" required placeholder="CSGO-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"><small>Steam sahifasidagi oxirgi yakunlangan match kodi.</small></p><button type="submit">Kodlarni tekshirish va saqlash</button></form></main><script>const statusEl=document.getElementById('status');async function start(){const token=location.hash.slice(1);if(token){history.replaceState(null,'',location.pathname);try{const r=await fetch('/api/connect/session',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});if(!r.ok)throw Error('Havola yaroqsiz yoki muddati tugagan. Botda /connectsteam yuborib yangisini oling.')}catch(e){statusEl.textContent=e.message;statusEl.className='error';document.getElementById('codes').hidden=true;return}}try{const r=await fetch('/api/connect/status',{credentials:'same-origin'});if(!r.ok)throw Error('Havola yaroqsiz yoki muddati tugagan. Botda /connectsteam yuborib yangisini oling.');statusEl.textContent='Steam login yoki parol kiritmang. Quyida ikkita CS2 kodini kiriting.'}catch(e){statusEl.textContent=e.message;statusEl.className='error';document.getElementById('codes').hidden=true}}document.getElementById('codes').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.target);statusEl.textContent='Kodlar tekshirilmoqda…';try{const r=await fetch('/api/connect/steam',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({auth_code:f.get('auth_code'),match_code:f.get('match_code')})});const j=await r.json();if(!r.ok)throw Error(j.detail||'Ulanishda xatolik');document.getElementById('codes').hidden=true;statusEl.textContent='Kodlar tasdiqlandi. Botga qayting.'}catch(err){statusEl.textContent=err.message;statusEl.className='error'}});start();</script></html>"""
 
 @app.get('/connect',response_class=HTMLResponse)
 def connect_page():
@@ -548,17 +586,11 @@ def connect_page():
     response.headers['Cache-Control']='no-store'
     response.headers['Referrer-Policy']='no-referrer'
     response.headers['X-Content-Type-Options']='nosniff'
-    response.headers['Content-Security-Policy']="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self' https://steamcommunity.com; base-uri 'none'; frame-ancestors 'none'"
+    response.headers['Content-Security-Policy']="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
     return response
 
 @app.exception_handler(HTTPException)
 async def show_connection_error(request, exc):
-    if request.url.path in ('/connect/steam-login','/connect/steam-callback'):
-        body = ("<!doctype html><html lang='uz'><meta charset='utf-8'>"
-                "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                "<title>Steam ulanishi</title><h1>Steam ulanishi</h1><p>"
-                + escape(str(exc.detail)) + "</p><a href='/connect'>Ulanish sahifasiga qaytish</a></html>")
-        return HTMLResponse(body, status_code=exc.status_code, headers={'Cache-Control':'no-store'})
     return await http_exception_handler(request,exc)
 
 
@@ -585,66 +617,7 @@ def connect_status(request:Request):
     with connect() as c:
         row=connect_row_from_cookie(request,c)
         if not row: raise HTTPException(401,'Ulanish havolasi yaroqsiz yoki muddati tugagan.')
-        return {'valid':True,'steam_verified':bool(row['steam_id'])}
-
-@app.post('/connect/steam-login')
-def steam_login(request:Request):
-    require_connect_origin(request)
-    with connect() as c:
-        row=connect_row_from_cookie(request,c)
-        if not row: raise HTTPException(401,'Ulanish havolasi yaroqsiz yoki muddati tugagan.')
-        nonce=secrets.token_urlsafe(24)
-        c.execute('UPDATE steam_connect_tokens SET openid_nonce=? WHERE token_hash=?',(nonce,row['token_hash']))
-    base=secure_base_url()
-    return_to=base+'/connect/steam-callback?nonce='+nonce
-    params={'openid.ns':'http://specs.openid.net/auth/2.0','openid.mode':'checkid_setup',
-      'openid.return_to':return_to,'openid.realm':base+'/',
-      'openid.identity':'http://specs.openid.net/auth/2.0/identifier_select',
-      'openid.claimed_id':'http://specs.openid.net/auth/2.0/identifier_select'}
-    return RedirectResponse('https://steamcommunity.com/openid/login?'+urlencode(params),status_code=303)
-
-@app.get('/connect/steam-callback')
-async def steam_callback(request:Request,nonce:str=''):
-    with connect() as c:
-        row=connect_row_from_cookie(request,c)
-        if not row or not nonce or not secrets.compare_digest(row['openid_nonce'] or '',nonce):
-            raise HTTPException(400,'Steam tasdiqlash muddati o‘tgan. Botdan yangi havola oling.')
-    fields={k:v for k,v in request.query_params.items() if k.startswith('openid.')}
-    claimed=fields.get('openid.claimed_id','')
-    identity=fields.get('openid.identity','')
-    match=re.fullmatch(r'https://steamcommunity\.com/openid/id/(7656119[0-9]{10})',claimed)
-    expected_return=secure_base_url()+'/connect/steam-callback?nonce='+nonce
-    if (fields.get('openid.op_endpoint')!='https://steamcommunity.com/openid/login'
-        or fields.get('openid.return_to')!=expected_return
-        or fields.get('openid.mode')!='id_res'
-        or fields.get('openid.ns')!='http://specs.openid.net/auth/2.0'
-        or not match or identity!=claimed):
-        raise HTTPException(400,'Steam tasdiqlash javobi tekshiruvdan o‘tmadi.')
-    steam_id=match.group(1)
-    verify=dict(fields); verify['openid.mode']='check_authentication'
-    try:
-        async with httpx.AsyncClient(timeout=15) as x:
-            response=await x.post('https://steamcommunity.com/openid/login',data=verify)
-        valid=response.status_code==200 and re.search(r'(?m)^is_valid:true\s*$',response.text) is not None
-    except httpx.HTTPError:
-        raise HTTPException(503,'Steam vaqtincha javob bermayapti. Birozdan keyin qayta urinib ko‘ring.')
-    if not valid: raise HTTPException(400,'Steam akkauntini tasdiqlab bo‘lmadi. Qayta urinib ko‘ring.')
-    with connect() as c:
-        row=connect_row_from_cookie(request,c)
-        if not row or not secrets.compare_digest(row['openid_nonce'] or '',nonce):
-            raise HTTPException(410,'Ulanish havolasi yaroqsiz yoki muddati tugagan.')
-        person=c.execute('SELECT steam_id,faceit_steam_id,status FROM people WHERE id=?',(row['person'],)).fetchone()
-        if not person: raise HTTPException(404,'Ishtirokchi topilmadi.')
-        if person['steam_id'] and person['steam_id']!=steam_id:
-            raise HTTPException(409,'Passga ulangan Steam akkauntini almashtirib bo‘lmaydi.')
-        if person['status'] in ('active','completed') and not person['steam_id']:
-            raise HTTPException(409,'Pass boshlangan akkauntga yangi Steam profil ulab bo‘lmaydi.')
-        if person['faceit_steam_id'] and person['faceit_steam_id']!=steam_id:
-            raise HTTPException(409,'Bu Steam akkaunti FACEIT profilingizga mos kelmadi. Botda /connectSteam orqali qayta urinib ko‘ring.')
-        owner=c.execute("SELECT id FROM people WHERE steam_id=? AND id<>? AND status IN ('draft','pending','active','completed')",(steam_id,row['person'])).fetchone()
-        if owner: raise HTTPException(409,'Bu Steam akkaunti boshqa passga bog‘langan.')
-        c.execute('UPDATE steam_connect_tokens SET steam_id=?,openid_nonce=NULL WHERE token_hash=?',(steam_id,row['token_hash']))
-    return RedirectResponse('/connect?steam=1',status_code=303)
+        return {'valid':True}
 
 @app.post('/api/connect/steam')
 async def save_steam_connection(request:Request):
@@ -663,14 +636,14 @@ async def save_steam_connection(request:Request):
     with connect() as c:
         row=connect_row_from_cookie(request,c)
         if not row: raise HTTPException(410,'Ulanish havolasi yaroqsiz yoki muddati tugagan.')
-        if not row['steam_id']: raise HTTPException(400,'Avval Steam akkauntingizni tasdiqlang.')
+        if not row['steam_id']: raise HTTPException(400,'Avval Steam profil havolasini yuboring.')
         person=c.execute('SELECT * FROM people WHERE id=?',(row['person'],)).fetchone()
         if not person: raise HTTPException(404,'Ishtirokchi topilmadi.')
         if not person['terms_accepted']:
             raise HTTPException(409,'Avval botda /start yuboring va qoidalarni tasdiqlang.')
         if person['steam_id'] and person['steam_id']!=row['steam_id']:
             raise HTTPException(409,'Passga ulangan Steam akkauntini almashtirib bo‘lmaydi.')
-        if person['step']=='steam_auth' and (not person['faceit_id'] or person['faceit_steam_id']!=row['steam_id']):
+        if person['step']=='steam_codes' and (not person['faceit_id'] or person['faceit_steam_id']!=row['steam_id']):
             raise HTTPException(409,'FACEIT yoki Steam akkaunti mosligi tekshiruvi to‘liq yakunlanmagan.')
         if person['status'] in ('active','completed') and not person['steam_id']:
             raise HTTPException(409,'Pass boshlangan; Steam akkauntini keyin ulab bo‘lmaydi. Admin bilan bog‘laning.')
@@ -693,14 +666,14 @@ async def save_steam_connection(request:Request):
         if c.execute("SELECT 1 FROM people WHERE id<>? AND status<>'rejected' AND steam_id IS NOT NULL AND (steam_id=? OR faceit_id=?)",(person['id'],row['steam_id'],person['faceit_id'])).fetchone():
             raise HTTPException(409,'Bu akkaunt boshqa ishtirokchiga bog‘langan.')
         c.execute("""UPDATE people SET steam=?,steam_id=?,steam_auth_encrypted=?,
-          match_cursor=CASE WHEN steam_id IS NULL THEN ? ELSE match_cursor END,
-          status=CASE WHEN step='steam_auth' THEN 'active' ELSE status END,
-          approved=CASE WHEN step='steam_auth' THEN ? ELSE approved END,
-          step=CASE WHEN step='steam_auth' THEN NULL ELSE step END WHERE id=?""",
+          match_cursor=CASE WHEN match_cursor IS NULL THEN ? ELSE match_cursor END,
+          status=CASE WHEN step='steam_codes' THEN 'active' ELSE status END,
+          approved=CASE WHEN step='steam_codes' THEN ? ELSE approved END,
+          step=CASE WHEN step='steam_codes' THEN NULL ELSE step END WHERE id=?""",
           ('https://steamcommunity.com/profiles/'+row['steam_id'],row['steam_id'],encrypted,match_code,stamp(),person['id']))
         c.execute('UPDATE steam_connect_tokens SET used_at=? WHERE token_hash=?',(stamp(),row['token_hash']))
-        tg=person['tg']; was_registration=person['step']=='steam_auth'
-        enqueue(c,tg,'Steam akkauntingiz tasdiqlandi.'+(' Ro‘yxatdan o‘tdingiz! «Vazifam» tugmasini bosing.' if was_registration else ' O‘yinlar tarixiga ruxsat yangilandi.'),reply_markup=MENU)
+        tg=person['tg']; was_registration=person['step']=='steam_codes'
+        enqueue(c,tg,'Steam match-history kodlari tasdiqlandi.'+(' Ro‘yxatdan o‘tdingiz! «Vazifam» tugmasini bosing.' if was_registration else ' O‘yinlar tarixiga ruxsat yangilandi.'),reply_markup=MENU)
     response=Response(content='{"ok":true}',media_type='application/json')
     response.delete_cookie('zeus_connect',path='/',secure=True,httponly=True,samesite='lax')
     response.headers['Cache-Control']='no-store'
@@ -719,7 +692,7 @@ def health():
     except SecretConfigurationError:
         encryption_ready=False
     faceit_ready=bool(FACEIT_API_KEY)
-    steam_key_ready=bool(os.getenv('STEAM_WEB_API_KEY','').strip())
+    steam_key_ready=bool(STEAM_WEB_API_KEY)
     registration_ready=bool(TOKEN and steam_key_ready and faceit_ready and encryption_ready and secure_url)
     return {
         'ok':True,
@@ -776,7 +749,7 @@ async def approve(pid:int,user=Depends(require_admin)):
         if not p: raise HTTPException(404,'Ariza topilmadi')
         if not p['terms_accepted']: raise HTTPException(409,'Ishtirokchi avval botda qoidalarni tasdiqlashi kerak.')
         if not p['icafe_login']: raise HTTPException(400,'iCafe login ro‘yxatdan o‘tmagan.')
-        if not p['steam_id'] or not p['steam_auth_encrypted']: raise HTTPException(400,'Steam OpenID va match-history ulanishini avval yakunlang.')
+        if not p['steam_id'] or not p['steam_auth_encrypted']: raise HTTPException(400,'Steam profil havolasi va match-history kodlarini avval ulang.')
         if not p['faceit'] or not p['steam_id']: raise HTTPException(400,'FACEIT va Steam akkauntlarini ulashni yakunlang.')
         if not p['faceit_id'] or not p['faceit_steam_id']:
             try:
