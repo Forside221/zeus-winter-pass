@@ -17,9 +17,15 @@ Level completion creates a manual reward record. The participant is told the rew
 
 When online, every day at **04:00 Asia/Tashkent** the bot queues a report and delivers it to the configured Telegram group. The report lists unpaid and overdue rewards. If the service wakes later that day, it queues the report on waking. Each item includes the participant name, iCafe login, level, amount, reward record ID and Telegram ID; the report also includes the total. Add the bot to the group and set `ADMIN_CHAT_ID` to the group's chat ID in Render or `.env`. The bot must be allowed to send messages in the group.
 
-## Admin panel
+## Automatic task checks and iCafe payouts
 
-The panel includes registration review, evidence review, participant progress, reward records, leaderboard and audit history. Level 1 needs only the participant’s confirmation. For supported gameplay tasks, /check matches the linked player’s FACEIT CS2 statistics to the current task. Premier levels 2, 8, 17 and 26 require evidence review. For other gameplay levels, missing statistics can also be checked by staff via /submit. Level 39 inspects the most recent eight eligible wins with available player statistics. All iCafe payouts remain manual. The admin panel's **“Balansga o‘tkazildi”** action records completion and notifies the participant; it does not transfer money automatically.
+Participants use `/check` for every level. The bot does not accept evidence uploads and staff cannot approve registrations or levels. The staff panel contains payouts, participant information, leaderboard and audit history. Only the actual iCafe balance credit and its paid confirmation are manual. Historical evidence records remain in the database for audit; pending evidence is retired without granting rewards.
+
+FACEIT tasks use the linked player's history and statistics. Generic tasks (levels 4, 5, 6, 7, 11, 19 and 20) can also use Steam Competitive/Premier statistics from the details provider. Missing statistics never count as completion. Premier levels 2, 8, 17 and 26 use Steam match codes plus independently retrieved mode, player identity, timestamps and results.
+
+**Deployment blocker:** the repository currently contains a client adapter for a trusted CS2 details service, not the Game Coordinator/demo service itself. `STEAM_WEB_API_KEY` and the participant codes retrieve the next share code; they do not supply the detailed results needed by this verifier. Until a real details service is implemented, deployed and validated, Premier cannot be verified. Do not advertise the pass as fully automatic or production ready. See `docs/cs2-details.md` for the service contract and remaining work.
+
+The unit suite uses simulated provider responses. It does not prove a live Steam/FACEIT integration. `/health` distinguishes the configured automatic-only review policy from full readiness, which remains false pending live validation.
 
 ## Deploy on Render
 
@@ -29,7 +35,7 @@ The repository includes `render.yaml` (persistent disk) and `render-free.yaml` (
 - `ADMIN_CHAT_ID` — the payout report group's chat ID
 - `PUBLIC_BASE_URL` — the HTTPS service URL used for Steam linking
 - `STEAM_WEB_API_KEY` — server key for Valve’s match-sharing endpoint
-- `ADMIN_PASSWORD` — required for staff to review evidence and mark payouts. Default username: admin.
+- `ADMIN_PASSWORD` — required for staff to confirm iCafe payouts. Default username: admin.
 - `FACEIT_API_KEY`
 - `FERNET_KEY`
 
@@ -52,8 +58,7 @@ Keep the tracked empty template free of secrets. Never commit credentials in `.e
 - `/start` — view rules and begin registration
 - `/agree` — accept the rules and continue
 - `/task` — show the current task
-- `/check` — complete level 1 or check eligible FACEIT statistics
-- `/submit` — send task evidence
+- `/check` — automatically check the current level
 - `/status` — show pass progress
 - `/leaderboard` — show standings
 - `/connectsteam` — refresh match-history access for the same linked Steam account

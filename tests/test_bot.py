@@ -136,29 +136,53 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         with bot.connect() as c: c.execute("update steam_connect_tokens set expires='2000'")
         self.assertEqual((await self.api.get('/api/connect/status')).status_code,401)
 
-    async def test_manual_rejection_resubmit_payout_and_replay(self):
+    async def test_no_manual_review_or_upload(self):
         self.active(2)
-        link='https://www.faceit.com/en/cs2/room/match-1'
         await self.send('/submit')
-        await self.send('hello')
+        await self.send(photo=[{'file_id':'fixture'}])
         self.assertEqual(self.one('select count(*) from submissions')[0],0)
-        await self.send(link)
-        await self.send('/submit')
-        await self.send(link)
-        self.assertEqual(self.one('select count(*) from submissions')[0],1)
-        self.assertEqual((await self.post_staff('submissions/1/review',status='needs_more_evidence',reason='Rasm kerak')).status_code,200)
-        await self.send('/submit')
-        await self.send(link,photo=[{'file_id':'fixture'}])
-        self.assertEqual((await self.post_staff('submissions/2/review',status='approved')).status_code,200)
-        self.assertNotEqual((await self.post_staff('submissions/2/review',status='approved')).status_code,200)
-        self.assertEqual(self.one('select amount from rewards')[0],10000)
+        self.assertEqual(self.one('select waiting from people')[0],0)
+        for path in ('submissions/1/review','participants/1/approve','participants/1/reject'):
+            self.assertEqual((await self.post_staff(path,status='approved')).status_code,404)
+        page=(await self.api.get('/admin',auth=self.auth)).text
+        self.assertNotIn('data-review',page)
+        self.assertNotIn('data-reg',page)
+        self.assertIn('Balansga o‘tkazildi',page)
+
+    async def test_automatic_premier_and_manual_payout(self):
+        self.active(2)
+        with patch.object(bot,'premier_matches',AsyncMock(return_value=[('steam:1',{'Completed':1}),('steam:2',{'Completed':1})])):
+            await self.send('/check')
+        self.assertEqual(self.one('select level from people')[0],3)
         self.assertIn('24 soat',self.messages(101)[-1])
         self.assertEqual((await self.post_staff('rewards/1/paid')).status_code,200)
         self.assertEqual((await self.post_staff('rewards/1/paid')).status_code,409)
-        self.assertEqual(self.one('select count(*) from progress')[0],1)
+
+    async def test_legacy_evidence_retired_without_reward(self):
+        self.active(2)
+        with bot.connect() as c:
+            c.execute("UPDATE people SET waiting=1")
+            sid=c.execute("INSERT INTO submissions(person,level,kind,sent) VALUES(1,2,'photo',?)",(bot.stamp(),)).lastrowid
+            c.execute("INSERT INTO used VALUES(1,'legacy',?)",(sid,))
+        bot.setup()
+        bot.setup()
+        self.assertEqual(self.one('select status from submissions')[0],'superseded')
+        self.assertEqual(self.one('select waiting from people')[0],0)
+        self.assertEqual(self.one('select level from people')[0],2)
+        self.assertEqual(self.one('select count(*) from rewards')[0],0)
+        self.assertEqual(self.one('select count(*) from used')[0],0)
+
+    async def test_premier_failure_preserves_progress(self):
+        self.active(2)
+        with patch.object(bot,'premier_matches',side_effect=SteamHistoryError('details_pending','Natija kutilmoqda.')):
+            await self.send('/check')
+        self.assertEqual(self.one('select level from people')[0],2)
+        self.assertEqual(self.one('select count(*) from rewards')[0],0)
+        self.assertNotIn('/submit',self.messages(101)[-1])
 
     async def test_all_levels_rewards_and_finish(self):
         self.active(1)
+        self.assertEqual(bot.AUTO,set(range(1,46)))
         for level in range(1,46):
             await self.send('/task')
             self.assertIn(f'{level}-daraja',self.messages(101)[-1])
@@ -168,13 +192,8 @@ class Flow(unittest.IsolatedAsyncioTestCase):
                 if level==6: stats.update({'Bomb planted':5,'Bomb defused':3})
                 if level in (20,22): stats.update({'1v1Wins':2,'1v2Wins':1})
                 games=[(f'{level}-{i}',stats) for i in range(10)]
-                with patch.object(bot,'eligible_matches',AsyncMock(return_value=games)):
+                with patch.object(bot,'eligible_matches',AsyncMock(return_value=games)), patch.object(bot,'premier_matches',AsyncMock(return_value=games)):
                     await self.send('/check')
-            else:
-                await self.send('/submit')
-                await self.send(photo=[{'file_id':'f'}])
-                sid=self.one('select max(id) from submissions')[0]
-                self.assertEqual((await self.post_staff(f'submissions/{sid}/review',status='approved')).status_code,200)
             self.assertEqual(self.one('select level from people')[0],level+1,level)
         self.assertEqual(self.one('select status from people')[0],'completed')
         self.assertEqual(tuple(self.one('select count(*),sum(amount) from rewards')),(44,sum(t['reward_uzs'] for t in bot.TASKS)))
@@ -329,7 +348,7 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         await self.send('/submit')
         await self.send(document={'file_id':'fixture','file_size':20971521})
         self.assertEqual(self.one('select count(*) from submissions')[0],0)
-        self.assertIn('20 MB',self.messages(101)[-1])
+        self.assertIn('/check',self.messages(101)[-1])
         res=await self.api.get('/connect/steam-callback')
         self.assertEqual(res.status_code,404)
 

@@ -8,6 +8,10 @@ from app.faceit_client import FaceitError, _get_json
 
 # Number of qualifying matches, consecutive requirement, minimum stats per match.
 RULES = {
+    2: (2, False, {"Completed": 1}),
+    8: (3, False, {"Result": 1}),
+    17: (3, True, {"Result": 1}),
+    26: (4, True, {"Result": 1}),
     3: (2, False, {"Result": 1}),
     4: (1, False, {"Kills": 20}),
     5: (1, False, {"Headshots": 12}),
@@ -131,6 +135,8 @@ async def eligible_matches(player_id, since, api_key, used, level=None):
                 rows.extend(items)
                 if len(items) < 100:
                     break
+            else:
+                raise FaceitError("history_incomplete", "FACEIT tarixi juda katta. Tekshiruv uchun to‘liq ma’lumot olinmadi.")
             return rows
 
         path = f"/players/{player_id}"
@@ -153,10 +159,10 @@ async def eligible_matches(player_id, since, api_key, used, level=None):
             if start <= began <= finished <= now:
                 chronology[mid] = began
         if level == 39:
-            # Bound one interactive request. Older scorecards can be submitted by link.
+            # Inspect qualifying wins; never ask the participant to submit evidence.
             wins = [mid for mid in sorted(chronology, key=chronology.get, reverse=True)
                     if mid not in used and number(by_id.get(mid, {}), "Result")==1]
-            for mid in wins[:8]:
+            for mid in wins:
                 card = await _get_json(http, f"/matches/{mid}/stats", api_key)
                 if decisive_win(card, player_id):
                     by_id[mid] = {"Top two in decisive win": 1}
