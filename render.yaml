@@ -20,14 +20,5 @@ services:
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
-      - key: STEAM_WEB_API_KEY
-        sync: false
       - key: FACEIT_API_KEY
         sync: false
-      - key: FERNET_KEY
-        sync: false
-      - key: PUBLIC_BASE_URL
-        fromService:
-          name: zeus-winter-pass-bot
-          type: web
-          envVarKey: RENDER_EXTERNAL_URL

@@ -1,34 +1,13 @@
-# Admin panel MVP
+# Administrator panel
 
-## Primary navigation
-- Overview
-- Registrations
-- Evidence review
-- Participants
-- Rewards
-- Leaderboard
-- Audit history
+The panel supports the club staff tasks that remain manual:
 
-## Evidence review card
-Show participant display name and private account details to authorized admins, current level, exact task text, received timestamp, evidence preview/link, previous attempts and whether the task has a reward. Actions: Approve, Reject, Request more evidence. Rejection and follow-up actions require an explanation.
+- Review participant records and the FACEIT profile linked to each participant.
+- See the participant's current level and leaderboard position.
+- View rewards due for payment, including the participant name, phone, iCafe login, level, amount and due time.
+- Mark a reward as paid after manually crediting the iCafe account. The panel records the administrator and payment time.
+- Review audit history.
 
-## Approval transaction
-In a single database transaction:
-1. Verify participant is active and submission matches current_level.
-2. Mark submission approved and record reviewer and review time.
-3. Advance current_level by one, unless level 45 is complete.
-4. Create the level reward with a due time 24 hours after approval, when reward_amount_uzs is greater than zero.
-5. Write an audit record.
+Tasks and FACEIT results are checked automatically by the bot. The panel has no registration approval, evidence upload or task review workflow. iCafe is not integrated by API; staff handle the actual credit manually.
 
-## Reward queue
-Columns: participant, phone (admin-only), Steam/FACEIT nick, level, amount, approved time, due time, remaining time and payment status. Marking paid requires an admin action and records who did it and when. A scheduled job flags unpaid rewards after due_at and sends an admin reminder; it must never mark rewards paid itself.
-
-## Leaderboard
-Display nickname, completed level, and level completion time. Sort by completed level descending and completion time ascending. Never include phone number, Telegram ID, or private profile data in public output.
-
-## Access and safety
-- Require authenticated admin accounts.
-- Separate read-only reviewer access from reward-payment actions when practical.
-- Keep an append-only audit trail for all state changes.
-- Validate links and restrict uploads by type and size.
-- Avoid placing Telegram bot tokens or database credentials in source control.
+Public leaderboard output must not include phone numbers, Telegram IDs or iCafe logins. Keep administrator credentials and bot/API keys out of source control.

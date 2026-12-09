@@ -22,7 +22,6 @@ class FaceitError(RuntimeError):
 class FaceitAccount:
     player_id: str
     nickname: str
-    steam_id: str
     verified_matches: int
 
 
@@ -82,11 +81,10 @@ async def _get_json(client: httpx.AsyncClient, path: str, key: str, params=None)
 
 async def verify_account(
     profile_url: str,
-    steam_id: str,
     api_key: str | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> FaceitAccount:
-    """Resolve a FACEIT profile, bind its CS2-linked SteamID and verify 100 matches."""
+    """Resolve a FACEIT CS2 profile and verify that it has 100 matches."""
     key = _api_key(api_key)
     nickname = nickname_from_url(profile_url)
     owns_client = client is None
@@ -98,14 +96,6 @@ async def verify_account(
         player_id = player.get("player_id")
         if not isinstance(player_id, str) or not player_id:
             raise FaceitError("bad_profile", "FACEIT profilidan player ID olinmadi.")
-        games = player.get("games") or {}
-        game = games.get("cs2") or {}
-        linked_steam_id = str(game.get("game_player_id") or "").strip()
-        if not linked_steam_id:
-            raise FaceitError("steam_not_linked", "FACEIT profilida Steam akkaunti bog‘lanmagan.")
-        if steam_id and linked_steam_id != steam_id:
-            raise FaceitError("account_mismatch", "FACEIT va Steam profillari bir-biriga mos emas.")
-
         seen = set()
         count = 0
         offset = 0
@@ -138,7 +128,6 @@ async def verify_account(
         return FaceitAccount(
             player_id=player_id,
             nickname=str(player.get("nickname") or nickname),
-            steam_id=linked_steam_id,
             verified_matches=count,
         )
     finally:

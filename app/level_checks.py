@@ -8,7 +8,8 @@ from app.faceit_client import FaceitError, _get_json
 
 # Number of qualifying matches, consecutive requirement, minimum stats per match.
 RULES = {
-    2: (2, False, {"Completed": 1}),
+    1: (1, False, {"Result": 0}),
+    2: (2, False, {"Result": 0}),
     8: (3, False, {"Result": 1}),
     17: (3, True, {"Result": 1}),
     26: (4, True, {"Result": 1}),

@@ -2,13 +2,13 @@
   {
     "level": 1,
     "stage": "Qizish",
-    "task": "Klubning Instagram sahifasiga obuna bo‘ling va o‘yin balansini kamida 30 000 so‘mga to‘ldiring. Davom etish uchun «Tekshirish»ni bosing. Chek yoki skrinshot yuborish shart emas.",
+    "task": "FACEIT’da yangi daraja ochilgandan keyin kamida 1 ta CS2 o‘yini o‘ynang",
     "reward_uzs": 0
   },
   {
     "level": 2,
     "stage": "Qizish",
-    "task": "Premier rejimida 2 ta o‘yin o‘ynash",
+    "task": "FACEIT’da 2 ta CS2 o‘yini o‘ynang",
     "reward_uzs": 10000
   },
   {
@@ -20,31 +20,31 @@
   {
     "level": 4,
     "stage": "Qizish",
-    "task": "Bitta o‘yinda 20 ta raqibni o‘ldirish (kill)",
+    "task": "FACEIT’da bitta o‘yinda 20 ta raqibni o‘ldirish (kill)",
     "reward_uzs": 10000
   },
   {
     "level": 5,
     "stage": "Qizish",
-    "task": "Bitta o‘yinda 12 ta headshot kill qilish",
+    "task": "FACEIT’da bitta o‘yinda 12 ta headshot kill qilish",
     "reward_uzs": 10000
   },
   {
     "level": 6,
     "stage": "Qizish",
-    "task": "Bitta o‘yinda bombani jami 8 marta o‘rnatish yoki zararsizlantirish",
+    "task": "FACEIT’da bitta o‘yinda bombani jami 8 marta o‘rnatish yoki zararsizlantirish",
     "reward_uzs": 10000
   },
   {
     "level": 7,
     "stage": "Qizish",
-    "task": "Bitta o‘yinda 4 ta MVP yulduzini olish",
+    "task": "FACEIT’da bitta o‘yinda 4 ta MVP yulduzini olish",
     "reward_uzs": 10000
   },
   {
     "level": 8,
     "stage": "Qizish",
-    "task": "Premier rejimida 3 ta o‘yinda g‘alaba qozonish",
+    "task": "FACEIT’da 3 ta o‘yinda g‘alaba qozoning",
     "reward_uzs": 10000
   },
   {
@@ -62,7 +62,7 @@
   {
     "level": 11,
     "stage": "Qizish",
-    "task": "Bitta o‘yinda jami 10 ta assist qilish",
+    "task": "FACEIT’da bitta o‘yinda jami 10 ta assist qilish",
     "reward_uzs": 10000
   },
   {
@@ -98,7 +98,7 @@
   {
     "level": 17,
     "stage": "Qiyin",
-    "task": "Premier rejimida ketma-ket 3 marta g‘alaba qozonish",
+    "task": "FACEIT’da ketma-ket 3 ta o‘yinda g‘alaba qozoning",
     "reward_uzs": 15000
   },
   {
@@ -110,13 +110,13 @@
   {
     "level": 19,
     "stage": "Qiyin",
-    "task": "O‘yinni 55%+ headshot ko‘rsatkichi bilan yakunlash (kamida 18 kill)",
+    "task": "FACEIT’da o‘yinni 55%+ headshot ko‘rsatkichi bilan yakunlash (kamida 18 kill)",
     "reward_uzs": 15000
   },
   {
     "level": 20,
     "stage": "Qiyin",
-    "task": "Bitta o‘yinda 3 ta clutch yutish",
+    "task": "FACEIT’da bitta o‘yinda 3 ta clutch yutish",
     "reward_uzs": 15000
   },
   {
@@ -152,7 +152,7 @@
   {
     "level": 26,
     "stage": "Qiyin",
-    "task": "Premier rejimida ketma-ket 4 marta g‘alaba qozonish",
+    "task": "FACEIT’da ketma-ket 4 ta o‘yinda g‘alaba qozoning",
     "reward_uzs": 15000
   },
   {
